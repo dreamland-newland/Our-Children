@@ -147,7 +147,33 @@ function render() {
   }
   window.scrollTo({ top: 0 });
   renderAuthSlot();
+  checkDeploy();
 }
+
+// ── 새 버전 알림 ────────────────────────────────────────────
+//   화면을 열어 둔 채로 쓰면, 그 사이 새로 올린 내용이 반영되지 않습니다.
+//   사이트가 마지막으로 올라온 시각(index.html 의 Last-Modified)을 가끔 물어봐서,
+//   처음 열었을 때와 달라졌으면 «새로고침» 을 권합니다.
+let deployedAt = null, deployCheckedAt = 0;
+async function checkDeploy() {
+  if (Date.now() - deployCheckedAt < 60000 || document.getElementById("updateBar")) return;
+  deployCheckedAt = Date.now();
+  try {
+    const res = await fetch("./index.html", { method: "HEAD", cache: "no-store" });
+    const stamp = res.ok && (res.headers.get("last-modified") || res.headers.get("etag"));
+    if (!stamp) return;
+    if (deployedAt == null) { deployedAt = stamp; return; }
+    if (stamp === deployedAt) return;
+    const bar = document.createElement("div");
+    bar.id = "updateBar";
+    bar.className = "update-bar";
+    bar.innerHTML = `<span>새 버전이 올라왔습니다.</span><button type="button" class="btn btn-primary btn-sm">새로고침</button>`;
+    bar.querySelector("button").addEventListener("click", () => location.reload());
+    document.body.appendChild(bar);
+  } catch { /* 인터넷이 끊겼으면 다음에 다시 물어봅니다 */ }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkDeploy(); });
+setInterval(() => { if (!document.hidden) checkDeploy(); }, 180000);
 
 window.addEventListener("hashchange", () => {
   // 휴대폰에서 «뒤로 가기» 로 창을 닫는 게 자연스러워서, 화면을 옮기면 열린 창은 닫습니다

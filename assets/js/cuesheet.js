@@ -87,10 +87,15 @@ export function parseCueSheet(lines) {
     let body = lines.filter((l) => l.y0 > adsTop - H * 0.2 && l.y1 < adsBottom + H * 0.2);
     const first = body.findIndex((l) => l.cells.some((c) => /^1\s*[.,)]\s*[가-힣]/.test(c.trim())));
     if (first >= 0) body = body.slice(first);
+    const leftOf = (list) => { const mid = median(list.map((l) => l.x0)); return Math.min(...list.map((l) => l.x0).filter((x) => x >= mid - H * 4)); };
+    if (body.length) {
+      //  시간 칸만 읽힌 줄(«9:33-9:35»)은 광고가 아닙니다 — 두면 광고 자리가 다음 줄(성경봉독)까지 늘어납니다
+      const edge = leftOf(body);
+      body = body.filter((l) => l.x0 >= edge - H || (l.cells.length > 1 && /[가-힣]{2}/.test(l.cells[l.cells.length - 1])));
+    }
     if (body.length) {
       // 광고 칸의 왼쪽 끝 — 시간·내용 칸과 한 줄로 읽힌 줄(훨씬 왼쪽에서 시작)은 빼고 가장 왼쪽
-      const mid = median(body.map((l) => l.x0));
-      const left = Math.min(...body.map((l) => l.x0).filter((x) => x >= mid - H * 4));
+      const left = leftOf(body);
       adsLines = body.map((l) => (l.x0 >= left - H ? l.text.trim() : l.cells[l.cells.length - 1]).replace(/\s+/g, " "));
       adsBox = {
         left: Math.max(0, Math.floor(left - H * 1.2)), top: Math.max(0, Math.floor(body[0].y0 - H * 0.5)),
@@ -192,7 +197,8 @@ export function joinWrapped(lines) {
   // 첫 광고(«1.») 앞의 잡티와, 빈 자리를 잘못 읽은 짧은 부스러기 줄은 버립니다
   const first = lines.findIndex((l) => /^1\s*[.,)]/.test(l));
   const clean = (first > 0 ? lines.slice(first) : lines)
-    .filter((l) => squash(l).length > 7 || /\d/.test(l) || /[.!?)|:]$/.test(l))
+    .filter((l) => !/^\d{1,2}\s*[.,)]?$/.test(l.trim()))
+    .filter((l) => squash(l).length > 7|| /\d/.test(l) || /[.!?)|:]$/.test(l))
     .map((l) => l.replace(/\s+[|ㅣ_]+\s*$/, "").trim());
   const out = [];
   for (const line of clean) {
@@ -202,6 +208,21 @@ export function joinWrapped(lines) {
     else out.push(line);
   }
   return out;
+}
+
+const WELCOME = "오늘도꿈땅새땅예배에나온친구들모두환영하고축복합니다";
+/** 매주 맨 앞에 붙는 환영 인사(«… 모두 환영하고 축복합니다. …»)는 자막에 넣지 않으므로 뺍니다. 문구가 조금 달라도 «환영» 이 있으면 뺍니다. */
+export function dropWelcome(lines) {
+  const numbered = (l) => /^\d{1,2}\s*[.,:)]/.test(l);
+  const head = lines.findIndex(numbered);
+  if (head < 0) return lines;
+  const text = squash(lines[head].replace(/^\d{1,2}\s*[.,:)]/, ""));
+  if (!text.includes("환영") && dice(keyOf(text), WELCOME) < 0.6) return lines;
+  let end = head + 1;
+  while (end < lines.length && !numbered(lines[end])) end++;
+  //  하나가 빠졌으니 뒤 광고 번호(«2.» «3.» …)를 하나씩 당깁니다 («1)» 같은 작은 번호는 그대로)
+  const rest = lines.slice(end).map((l) => l.replace(/^(\d{1,2})(\s*\.)/, (m, n, dot) => (+n > 1 ? `${+n - 1}${dot}` : m)));
+  return [...lines.slice(0, head), ...rest];
 }
 
 /**
@@ -257,10 +278,10 @@ export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
       cue.closing = (await one(cue.at.closing)) || cue.closing;
 
       onStep("광고를 다시 읽는 중…");
-      const again = await read(b, "4");
+      const again = await read(b, "6");   // «한 덩어리» 로 읽어야 줄 앞의 번호·줄표가 살아남습니다
       if (again.length >= cue.adsLines.length * 0.7) cue.adsLines = again;
     }
-    cue.ads = joinWrapped(cue.adsLines).join("\n");
+    cue.ads = dropWelcome(joinWrapped(cue.adsLines)).join("\n");
     return cue;
   } finally {
     await worker.terminate();

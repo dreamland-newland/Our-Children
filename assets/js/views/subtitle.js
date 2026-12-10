@@ -3,7 +3,7 @@
 //   틀 파일에 끼워 넣어 .pptx 로 내려받습니다. 서버로는 아무것도 보내지 않습니다.
 //   실제로 파일을 고치는 일은 ../pptx-subtitle.js 가 합니다.
 import { state, isActive, api } from "../data.js";
-import { esc, toast, confirmDialog } from "../ui.js";
+import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
 import { readCueSheet, findMedley } from "../cuesheet.js";
 import { buildSubtitle, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
@@ -180,7 +180,8 @@ export function html() {
             <button class="btn btn-sm" id="subCuePaste" type="button" title="복사해 둔 큐시트 그림을 붙여 넣습니다">📋 붙여넣기</button>
             <input type="file" id="subCueFile" accept="image/*" hidden>
           </div>
-          <span class="hint">큐시트를 읽어 아래 칸(찬양·기도·설교·광고)을 채웁니다. 그림은 이 브라우저 안에서만 읽고 어디로도 보내지 않습니다.</span>
+          <span class="hint">넣은 그림은 칸 안에서 스크롤해 끝까지 볼 수 있고, 누르면 크게 보입니다.
+            큐시트를 읽어 아래 칸(찬양·기도·설교·광고)을 채웁니다. 그림은 이 브라우저 안에서만 읽고 어디로도 보내지 않습니다.</span>
         </div>
       </div>
     </section>
@@ -420,7 +421,7 @@ export function mount(root, rerender = () => {}) {
   if (cueDone) {
     const done = cueDone; cueDone = null;
     root.querySelector("#subResult").innerHTML = done.html;
-    queueMicrotask(() => { const img = root.querySelector("#subCueImg"); if (img && done.file) { img.src = URL.createObjectURL(done.file); img.hidden = false; root.querySelector("#subCueMsg").hidden = true; } });
+    queueMicrotask(() => { const img = root.querySelector("#subCueImg"); if (img && done.file) { img.src = URL.createObjectURL(done.file); img.hidden = false; root.querySelector("#subCueMsg").hidden = true; root.querySelector("#subDrop").classList.add("has-img"); } });
   }
 
   // ── 큐시트 그림을 읽어 칸 채우기 ──
@@ -454,8 +455,13 @@ export function mount(root, rerender = () => {}) {
   });
 
   const drop = root.querySelector("#subDrop"), cueImg = root.querySelector("#subCueImg"), cueMsg = root.querySelector("#subCueMsg");
-  drop.addEventListener("click", () => cueFile.click());
-  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cueFile.click(); } });
+  //  그림이 들어 있으면 눌러서 크게 보고, 비어 있으면 눌러서 파일을 고릅니다
+  const openCue = () => {
+    if (cueImg.hidden || !cueImg.src) { cueFile.click(); return; }
+    modal({ title: "큐시트", wide: true, body: `<img src="${esc(cueImg.src)}" alt="큐시트" style="display:block;width:100%;height:auto">` });
+  };
+  drop.addEventListener("click", openCue);
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); openCue(); } });
   for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
   for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
   drop.addEventListener("drop", (e) => {
@@ -470,6 +476,8 @@ export function mount(root, rerender = () => {}) {
       cueImg.hidden = false;
     }
     drop.classList.toggle("busy", !!msg);
+    drop.classList.toggle("has-img", !cueImg.hidden);
+    if (msg) drop.scrollTop = 0;
     cueMsg.hidden = !msg && !cueImg.hidden;
     if (msg) cueMsg.innerHTML = `<b>${esc(msg)}</b>`;
   };
