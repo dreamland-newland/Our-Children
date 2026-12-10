@@ -2349,6 +2349,13 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sub-song [hidden] { display: none; }
 .sub-songbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
 .sub-songbar [hidden] { display: none; }
+/* 아이폰의 날짜 칸은 제 너비를 고집해 카드 밖으로 삐져나옵니다 — 칸 안에 맞춥니다 */
+.sub-wrap .field { min-width: 0; }
+.sub-wrap input[type=date] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; min-height: 37px; }
+.sub-wrap input[type=date]::-webkit-date-and-time-value { text-align: left; }
+@media (max-width: 640px) {
+  .sub-songstat { flex-basis: 100%; }      /* 안내 글은 한 줄을 다 쓰고, 단추는 그 아래에 나란히 */
+}
 .sub-songstat { flex: 1; min-width: 200px; font-size: 12.5px; color: var(--text-muted); }
 .sub-prayer { display: flex; gap: 8px; }
 .sub-prayer select { width: auto; flex: none; }
