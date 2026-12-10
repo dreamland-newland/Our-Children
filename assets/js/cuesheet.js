@@ -46,10 +46,12 @@ export function parseCueSheet(lines) {
     return null;
   };
 
-  const praise = row((t) => t.includes("경배"));
-  const top = praise ? cy(praise.line) - H * 4 : -Infinity;
   //  ★ 기도 순서는 반드시 «예배를 위한 기도» 줄에서만 가져옵니다 (맨 위 «기도» 줄이 아닙니다)
-  const prayer = row((t) => t.includes("위한기도"), praise ? cy(praise.line) : -Infinity);
+  const prayer = row((t) => t.includes("위한기도"));
+  const praise = row((t) => t.includes("경배"));
+  //  맨 위 «기도» 줄 (찬양은 이 줄과 «예배를 위한 기도» 줄 사이에 있습니다)
+  const opening = prayer && [...lines].reverse().find((l) => cy(l) < prayer.line.y0 - H && l.cells.some((c) => squash(c) === "기도"));
+  const top = (praise ? cy(praise.line) : prayer ? cy(prayer.line) : 0) - H * 6;
   const bless = row((t) => t === "축복", prayer ? cy(prayer.line) : top);
   const passage = row((t) => t.includes("봉독"), top);
   const sermon = row((t) => t === "메시지" || t === "설교" || t === "말씀", top);
@@ -57,8 +59,11 @@ export function parseCueSheet(lines) {
 
   // ── 찬양 1·2·3 — «경배와 찬양» 줄 둘레의 «1. 제목» 꼴 ──
   const songs = [];
-  if (praise) {
-    const y0 = cy(praise.line) - H * 3.5, y1 = prayer ? prayer.line.y0 : cy(praise.line) + H * 3.5;
+  let songsY = null;
+  if (prayer || praise) {
+    const y1 = prayer ? prayer.line.y0 : cy(praise.line) + H * 3.5;
+    const y0 = opening ? opening.y1 : praise ? cy(praise.line) - H * 3.5 : y1 - H * 6;
+    songsY = { top: y0, bottom: y1 };
     for (const l of lines) {
       if (cy(l) < y0 || cy(l) > y1) continue;
       for (const c of l.cells) {
@@ -110,7 +115,32 @@ export function parseCueSheet(lines) {
     date, songs, prayer: who,
     passage: passage?.text || "", sermon: sermon?.text || "", closing: closing?.text || "",
     adsBox, adsLines,
+    // 다시 읽을 자리 (세로 범위) — 가로 범위는 광고 칸에서 가져옵니다
+    at: {
+      songs: songsY,
+      prayer: prayer && { top: prayer.line.y0, bottom: prayer.line.y1 },
+      passage: passage && { top: passage.line.y0, bottom: passage.line.y1 },
+      sermon: sermon && { top: sermon.line.y0, bottom: sermon.line.y1 },
+      closing: closing && { top: closing.line.y0, bottom: closing.line.y1 },
+      H,
+    },
   };
+}
+
+/** «박준희 리더» → { name, role } */
+function whoOf(text) {
+  const m = new RegExp(`^([가-힣]{2,4})\\s*(${ROLE_WORDS.join("|")})?`).exec(String(text || "").trim());
+  return m ? { name: m[1], role: ROLE_AS[m[2]] || m[2] || "" } : null;
+}
+
+/** «1. 제목» 줄들 → [제목, 제목, …] */
+function songsOf(textLines) {
+  const out = [];
+  for (const raw of textLines) {
+    const m = /^\D{0,3}?([1-9])\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(raw.trim());
+    if (m) out[+m[1] - 1] = m[2].trim();
+  }
+  return out;
 }
 
 // ── 찬양 모음에서 제목 찾기 ───────────────────────────────
@@ -159,10 +189,15 @@ export function findMedley(title, songs) {
 
 /** 큐시트에서 칸이 좁아 다음 줄로 넘어간 문장을 한 줄로 다시 잇습니다. */
 export function joinWrapped(lines) {
+  // 첫 광고(«1.») 앞의 잡티와, 빈 자리를 잘못 읽은 짧은 부스러기 줄은 버립니다
+  const first = lines.findIndex((l) => /^1\s*[.,)]/.test(l));
+  const clean = (first > 0 ? lines.slice(first) : lines)
+    .filter((l) => squash(l).length > 7 || /\d/.test(l) || /[.!?)|:]$/.test(l))
+    .map((l) => l.replace(/\s+[|ㅣ_]+\s*$/, "").trim());
   const out = [];
-  for (const line of lines) {
+  for (const line of clean) {
     const prev = out[out.length - 1];
-    const fresh = /^(\d{1,2}\s*[.,)]|[-–—•·*※◆(（]|[^\s:]{1,6}\s?:)/.test(line);   // 번호 · 줄표 · «주제:» 꼴은 새 줄
+    const fresh = /^(\d{1,2}\s*[.,)]|[-–—•·*※◆(（]|[^\s:|]{1,6}\s?[:|])/.test(line);   // 번호 · 줄표 · «주제:» «혜택|» 꼴은 새 줄
     if (prev && !fresh && !/[.!?)”"]$/.test(prev)) out[out.length - 1] = `${prev} ${line}`;
     else out.push(line);
   }
@@ -192,14 +227,37 @@ export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
     if (!lines.length) throw new Error("그림에서 글자를 찾지 못했습니다.");
     const cue = parseCueSheet(lines);
     if (cue.adsBox) {
-      // 영어를 섞어 읽으면 한글을 영문자로 잘못 읽는 일이 잦아서, 광고는 한글만으로 읽습니다
-      onStep("광고를 다시 읽는 중…");
-      const b = cue.adsBox;
+      //  표 전체를 한 번에 읽으면 선과 옆 칸에 휘둘려 자주 틀립니다.
+      //  광고 칸에서 «세부» 칸의 가로 범위를 알아내, 필요한 칸만 잘라 다시 읽습니다.
+      const b = cue.adsBox, { H } = cue.at;
+      const left = b.left, right = Math.round(b.left + (b.right - b.left) * 0.57);   // 세부 칸 (그 오른쪽은 비고)
+      const read = async (box, psm) => {
+        if (!box || box.bottom - box.top < 8) return [];
+        const top = Math.max(0, Math.round(box.top)), height = Math.round(box.bottom - box.top);
+        await worker.setParameters({ tessedit_pageseg_mode: psm, preserve_interword_spaces: "1" });
+        const r = await worker.recognize(image, { rectangle: { left: box.left ?? left, top, width: (box.right ?? right) - (box.left ?? left), height } });
+        return String(r.data.text || "").split(/\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+      };
+      const pad = (y, k = 0.3) => y && { top: y.top - H * k, bottom: y.bottom + H * k };
+
+      onStep("찬양·기도·설교 칸을 다시 읽는 중…");
+      if (cue.at.songs) {
+        const again = songsOf(await read({ top: cue.at.songs.top + H * 0.1, bottom: cue.at.songs.bottom - H * 0.1 }, "6"));
+        if (again.filter(Boolean).length >= cue.songs.filter(Boolean).length) cue.songs = again;
+      }
+
+      // 영어를 섞어 읽으면 한글을 영문자로 잘못 읽는 일이 잦아서, 나머지는 한글만으로 읽습니다
       await worker.reinitialize(["kor"]);
-      await worker.setParameters({ tessedit_pageseg_mode: "4", preserve_interword_spaces: "1" });
-      const ads = await worker.recognize(image,
-        { rectangle: { left: b.left, top: b.top, width: b.right - b.left, height: b.bottom - b.top } });
-      const again = String(ads.data.text || "").split(/\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+      //  한 줄짜리 칸 — 칸 왼쪽 세로선이 «|» 로 읽히지 않게 조금 안쪽부터
+      const one = async (y) => ((await read(y && { ...pad(y), left: left + Math.round(H * 1.1) }, "7"))[0] || "").replace(/^[|ㅣ\s]+/, "");
+      const who = whoOf(await one(cue.at.prayer));
+      if (who) cue.prayer = who;
+      cue.passage = (await one(cue.at.passage)) || cue.passage;
+      cue.sermon = (await one(cue.at.sermon)) || cue.sermon;
+      cue.closing = (await one(cue.at.closing)) || cue.closing;
+
+      onStep("광고를 다시 읽는 중…");
+      const again = await read(b, "4");
       if (again.length >= cue.adsLines.length * 0.7) cue.adsLines = again;
     }
     cue.ads = joinWrapped(cue.adsLines).join("\n");
