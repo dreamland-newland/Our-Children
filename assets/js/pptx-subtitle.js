@@ -34,9 +34,10 @@ export function splitLyrics(text, perSlide = 2) {
     block = [];
   };
   for (const raw of String(text ?? "").split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === "<>") continue;
-    if (line && !/^\/{2,}$/.test(line)) block.push(line); else flush();
+    // 눈에 안 보이는 글자(폭 없는 공백 등)가 섞여 있어도 알아보도록 먼저 걷어 냅니다
+    const line = raw.replace(/[​-‍⁠﻿­]/g, "").trim();
+    if (/^[<＜]\s*[>＞]$/.test(line)) continue;
+    if (line && !/^[\/／]{2,}$/.test(line)) block.push(line); else flush();
   }
   flush();
   return slides;
