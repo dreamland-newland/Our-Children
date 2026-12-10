@@ -418,6 +418,25 @@ const supabaseAdapter = {
     state.attendQuotes = state.attendQuotes.filter((q) => q.id !== id);
   },
 
+  // ── 찬양 모음 (예배 자막 화면에서만 씁니다 — 그때그때 불러옵니다) ──
+  async listSongs() {
+    const { data, error } = await sb.from("songs").select("id,title,lyrics,updated_at").order("title");
+    if (error) throw new Error(translate(error.message));
+    return data || [];
+  },
+  async saveSong({ id, title, lyrics }) {
+    const row = { title: String(title || "").trim(), lyrics: String(lyrics || "") };
+    if (!row.title) throw new Error("찬양 제목을 적어 주세요.");
+    const q = id ? sb.from("songs").update(row).eq("id", id) : sb.from("songs").insert(row);
+    const { data, error } = await q.select().single();
+    if (error) throw new Error(translate(error.message));
+    return data;
+  },
+  async deleteSong(id) {
+    const { error } = await sb.from("songs").delete().eq("id", id);
+    if (error) throw new Error(translate(error.message));
+  },
+
   /** 직함 목록 — supabase/08_role_options.sql 을 실행하지 않은 교적부에서도 화면이 열리도록 */
   async loadRoleOptions() {
     const { data, error } = await sb.from("role_options").select("*").order("sort_order");
@@ -728,6 +747,12 @@ function translate(msg = "") {
       || m.includes("schema cache")))
     return "출석부가 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 " +
            "supabase/10_attendance.sql 을 한 번 실행해 주세요.";
+  // 12_songs.sql 을 아직 실행하지 않은 경우
+  if (m.includes("songs") && (m.includes("does not exist") || m.includes("could not find")
+      || m.includes("schema cache")))
+    return "찬양 모음이 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 " +
+           "supabase/12_songs.sql 을 한 번 실행해 주세요.";
+  if (m.includes("songs_title_uniq")) return "같은 제목의 찬양이 이미 있습니다.";
   if (m.includes("teachers_role_check"))
     return "예전 설정이 남아 있어 새 직함을 쓸 수 없습니다. " +
            "Supabase SQL Editor 에서 supabase/08_role_options.sql 을 한 번 실행해 주세요.";
@@ -944,6 +969,25 @@ const demoAdapter = {
     if (!state.profile?.is_admin) throw new Error("문구 관리는 관리자만 할 수 있습니다.");
     demo.attend_quotes = demo.attend_quotes.filter((q) => q.id !== id);
     state.attendQuotes = state.attendQuotes.filter((q) => q.id !== id);
+    this.persist();
+  },
+
+  async listSongs() {
+    demo.songs ||= [];
+    return [...demo.songs].sort((a, b) => a.title.localeCompare(b.title, "ko"));
+  },
+  async saveSong({ id, title, lyrics }) {
+    demo.songs ||= [];
+    const row = { title: String(title || "").trim(), lyrics: String(lyrics || "") };
+    if (!row.title) throw new Error("찬양 제목을 적어 주세요.");
+    if (demo.songs.some((x) => x.title === row.title && x.id !== id)) throw new Error("같은 제목의 찬양이 이미 있습니다.");
+    let cur = demo.songs.find((x) => x.id === id);
+    if (cur) Object.assign(cur, row); else demo.songs.push(cur = { id: uid(), ...row });
+    this.persist();
+    return { ...cur };
+  },
+  async deleteSong(id) {
+    demo.songs = (demo.songs || []).filter((x) => x.id !== id);
     this.persist();
   },
 
@@ -1382,6 +1426,10 @@ export const api = {
   unlinkedTeachers: () => adapter.unlinkedTeachers(),
   signIn: (u, p) => adapter.signIn(u, p),
   signOut: () => adapter.signOut(),
+
+  listSongs: () => adapter.listSongs(),
+  saveSong: (o) => adapter.saveSong(o),
+  deleteSong: (id) => adapter.deleteSong(id),
 
   uploadPhoto: (id, blob) => adapter.uploadPhoto(id, blob),
   /** 다시 자르기용 원본 {blob, crop} — 예전 사진이라 없으면 null */
