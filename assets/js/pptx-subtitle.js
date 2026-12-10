@@ -85,7 +85,7 @@ export function splitAds(text) {
     }
   }
   // 제목(36pt)은 한 줄에 27자 남짓, 내용(34pt)은 29자 남짓 들어갑니다
-  const rowsOf = (l) => Math.max(1, Math.ceil(textEm(l.text) / (l.head ? AD_LINE_EM + 0.5 : AD_LINE_EM + 2)));
+  const rowsOf = (l) => Math.max(1, Math.ceil(textEm(l.text) / (l.head ? AD_LINE_EM + 0.5 : AD_LINE_EM + 5)));
   const slides = [];
   let page = null, used = 0;
   const newPage = () => { page = []; used = 0; slides.push(page); };
@@ -345,6 +345,13 @@ async function fillAds(deck, section, slides) {
   const withRun = tb.paras.filter((p) => p.includes("<a:r>"));
   const head = styleOf(withRun.find((p) => paraText(p).includes("◆")) || withRun[0]);
   const body = styleOf(withRun.find((p) => !paraText(p).includes("◆") && paraText(p).trim()) || withRun[0]);
+  //  내용(흰 글씨)은 제목(◆ 줄)보다 한 단계 작게 — 제목 크기의 83% (36 → 30)
+  const headSz = +(/\bsz="(\d+)"/.exec(head.rPr) || [])[1];
+  if (headSz) {
+    const small = Math.round(headSz * 0.83 / 100) * 100;
+    const shrink = (x) => x.replace(/\bsz="(\d+)"/, (m, n) => (+n > small ? `sz="${small}"` : m));
+    body.rPr = shrink(body.rPr); body.end = shrink(body.end);
+  }
   const xmls = slides.map((lines) =>
     withParas(proto.xml, tb, lines.map((l) => makePara(l.head ? head : body, l.text))));
   await deck.replaceRun(section, spanOf(deck, section, texts), xmls);
