@@ -202,10 +202,10 @@ export function html() {
       <h2 class="sub-h">광고</h2>
       <div class="field">
         <textarea id="sub-ads" data-k="ads" rows="12" spellcheck="false" aria-label="광고"
-          placeholder="◆ 광고 제목&#10;- 자세한 내용&#10;- 자세한 내용&#10;&#10;◆ 다음 광고 제목">${esc(f.ads)}</textarea>
+          placeholder="1. 광고 제목&#10;자세한 내용&#10;자세한 내용&#10;2. 다음 광고 제목">${esc(f.ads)}</textarea>
         <span class="hint" data-note="ads">${adsNote(f.ads)}</span>
-        <span class="hint">광고 사이에는 빈 줄을 넣으세요. 각 광고의 첫 줄이 제목(주황색)이 되고, ◆ 는 없으면 붙여 줍니다.
-          한 장이 차면 알아서 다음 장으로 넘기며, 직접 넘기려면 <code>---</code> 만 적은 줄을 넣으세요.</span>
+        <span class="hint">받은 광고를 그대로 붙여 넣으세요. <b>1. 2. 3.</b> 처럼 번호로 시작하는 줄(또는 ◆ 줄, 빈 줄 다음 줄)이 제목(주황색 ◆)이 되고,
+          그 아래 줄들은 내용이 됩니다. 한 장이 차면 알아서 다음 장으로 넘기며, 직접 넘기려면 <code>---</code> 만 적은 줄을 넣으세요.</span>
       </div>
     </section>
 

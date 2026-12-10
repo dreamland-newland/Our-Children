@@ -60,10 +60,14 @@ const AD_LINE_EM = 27;                   // 광고 한 줄에 들어가는 글�
 const AD_MAX_LINES = 8;                  // 광고 한 장에 들어가는 줄 수(어림)
 
 /**
- * 광고: 빈 줄로 항목을 나눕니다. 항목의 첫 줄이 제목(◆ 가 없으면 붙여 줍니다),
- * 나머지 줄은 내용입니다. «---» 만 있는 줄은 «여기서 다음 장으로».
+ * 광고: 항목마다 첫 줄이 제목(주황색 ◆), 나머지 줄이 내용입니다.
+ *  · 새 항목은 «빈 줄 다음 줄», «◆ 로 시작하는 줄», «1. 2. 3. 처럼 번호로 시작하는 줄» 에서 시작합니다.
+ *    번호는 ◆ 로 바꿔 넣습니다 (틀 파일의 모양에 맞춥니다).
+ *  · 내용 줄이 «-» 없이 맨글자로 시작하면 «- » 를 붙여 줍니다.
+ *  · «---» 만 있는 줄은 «여기서 다음 장으로». 한 장이 차면 알아서 다음 장으로 넘깁니다.
  * 돌려주는 값: 장마다 [{ head: true|false, text }] — 빈 줄은 text 가 "" 입니다.
  */
+const AD_NUM = /^\s*(?:\d{1,2}[.)](?!\d)|[①-⑳])\s*/;
 export function splitAds(text) {
   const items = [];                      // { lines:[{head,text}], breakBefore }
   let cur = null, breakNext = false;
@@ -71,26 +75,29 @@ export function splitAds(text) {
     const line = raw.replace(/\s+$/, "");
     if (/^\s*-{3,}\s*$/.test(line)) { cur = null; breakNext = true; continue; }
     if (!line.trim()) { cur = null; continue; }
-    if (!cur || /^\s*◆/.test(line)) {
-      const t = line.trim();
-      cur = { lines: [{ head: true, text: t.startsWith("◆") ? t : `◆ ${t}` }], breakBefore: breakNext };
+    if (!cur || /^\s*◆/.test(line) || AD_NUM.test(line)) {
+      const t = line.replace(AD_NUM, "").trim().replace(/^◆\s*/, "");
+      cur = { lines: [{ head: true, text: `◆ ${t}` }], breakBefore: breakNext };
       breakNext = false;
       items.push(cur);
     } else {
-      cur.lines.push({ head: false, text: line });
+      cur.lines.push({ head: false, text: /^[\s\-–—•·*※(（]/.test(line) ? line : `- ${line}` });
     }
   }
-  const rows = (it) => it.lines.reduce((a, l) => a + Math.max(1, Math.ceil(textEm(l.text) / AD_LINE_EM)), 0);
+  // 제목(36pt)은 한 줄에 27자 남짓, 내용(34pt)은 29자 남짓 들어갑니다
+  const rowsOf = (l) => Math.max(1, Math.ceil(textEm(l.text) / (l.head ? AD_LINE_EM + 0.5 : AD_LINE_EM + 2)));
   const slides = [];
   let page = null, used = 0;
+  const newPage = () => { page = []; used = 0; slides.push(page); };
   for (const it of items) {
-    const need = rows(it);
-    if (!page || it.breakBefore || used + 1 + need > AD_MAX_LINES) {
-      page = []; used = 0; slides.push(page);
-    } else {
-      page.push({ head: false, text: "" }); used += 1;
+    const need = it.lines.reduce((a, l) => a + rowsOf(l), 0);
+    if (!page || it.breakBefore || (used && used + 1 + need > AD_MAX_LINES)) newPage();
+    else if (used) { page.push({ head: false, text: "" }); used += 1; }
+    for (const l of it.lines) {
+      // 항목 하나가 한 장보다 길면 줄 단위로 다음 장에 이어 씁니다
+      if (used && used + rowsOf(l) > AD_MAX_LINES) newPage();
+      page.push(l); used += rowsOf(l);
     }
-    page.push(...it.lines); used += need;
   }
   return slides;
 }
