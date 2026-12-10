@@ -1,0 +1,210 @@
+// ============================================================
+//  큐시트 그림(PNG·JPG)에서 이번 주 순서를 읽어 냅니다
+//  · 글자 인식은 Tesseract.js 가 «이 브라우저 안에서» 합니다. 그림은 어디로도 보내지 않습니다.
+//    (인식기와 한글 자료는 처음 쓸 때 cdn.jsdelivr.net 에서 내려받습니다)
+//  · 무료 인식기라 글자를 가끔 틀립니다 — 채워진 내용은 꼭 한 번 훑어봐야 합니다.
+//  · 큐시트 표의 한 줄은 «번호 · 시간 · 내용(이름표) · 세부 · 비고» 순서입니다.
+//    이름표(경배와 찬양 · 예배를 위한 기도 · 성경봉독 · 메시지 · 결단 찬양)를 찾아
+//    바로 다음 칸(세부)의 글을 가져옵니다.
+// ============================================================
+import { loadScript } from "./ui.js";
+
+const TESSERACT_SRC = "https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js";
+
+const squash = (s) => String(s ?? "").replace(/\s+/g, "");
+const median = (list) => { const a = [...list].sort((x, y) => x - y); return a.length ? a[Math.floor(a.length / 2)] : 0; };
+
+/** 인식 결과(blocks)를 줄 목록으로 폅니다. 줄의 글은 칸 사이가 «여러 칸 띄어쓰기» 로 벌어져 있습니다. */
+export function linesOf(data) {
+  const out = [];
+  for (const b of data?.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
+    const text = String(l.text || "").replace(/\s+$/, "");
+    if (!text.trim()) continue;
+    out.push({ text, cells: text.trim().split(/\s{3,}/), x0: l.bbox.x0, y0: l.bbox.y0, x1: l.bbox.x1, y1: l.bbox.y1 });
+  }
+  return out.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
+}
+
+const ROLE_WORDS = ["리더", "헬퍼", "학생", "선생님", "사모님", "목사님", "간사", "목사", "사모", "교사", "전도사"];
+const ROLE_AS = { 목사: "목사님", 사모: "사모님", 교사: "선생님" };
+
+/**
+ * 줄 목록에서 큐시트 내용을 뽑습니다.
+ * @returns {{ date, songs:string[], prayer:{name,role}|null, passage, sermon, closing, adsBox, adsLines:string[] }}
+ */
+export function parseCueSheet(lines) {
+  const H = median(lines.map((l) => l.y1 - l.y0)) || 30;
+  const cy = (l) => (l.y0 + l.y1) / 2;
+
+  /** 이름표 칸이 있는 줄 → { line, text: 그 다음 칸(세부) } */
+  const row = (test, after = -Infinity) => {
+    for (const line of lines) {
+      if (cy(line) <= after) continue;
+      const i = line.cells.findIndex((c) => test(squash(c)));
+      if (i >= 0) return { line, text: (line.cells[i + 1] || "").trim() };
+    }
+    return null;
+  };
+
+  const praise = row((t) => t.includes("경배"));
+  const top = praise ? cy(praise.line) - H * 4 : -Infinity;
+  //  ★ 기도 순서는 반드시 «예배를 위한 기도» 줄에서만 가져옵니다 (맨 위 «기도» 줄이 아닙니다)
+  const prayer = row((t) => t.includes("위한기도"), praise ? cy(praise.line) : -Infinity);
+  const bless = row((t) => t === "축복", prayer ? cy(prayer.line) : top);
+  const passage = row((t) => t.includes("봉독"), top);
+  const sermon = row((t) => t === "메시지" || t === "설교" || t === "말씀", top);
+  const closing = row((t) => t.includes("결단"), top);
+
+  // ── 찬양 1·2·3 — «경배와 찬양» 줄 둘레의 «1. 제목» 꼴 ──
+  const songs = [];
+  if (praise) {
+    const y0 = cy(praise.line) - H * 3.5, y1 = prayer ? prayer.line.y0 : cy(praise.line) + H * 3.5;
+    for (const l of lines) {
+      if (cy(l) < y0 || cy(l) > y1) continue;
+      for (const c of l.cells) {
+        const m = /^([1-9])\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(c.trim());
+        if (m) songs[+m[1] - 1] = m[2].trim();
+      }
+    }
+  }
+
+  // ── 예배를 위한 기도 — «이름 직분» ──
+  let who = null;
+  if (prayer?.text) {
+    const m = new RegExp(`^([가-힣]{2,4})\\s*(${ROLE_WORDS.join("|")})?`).exec(prayer.text);
+    if (m) who = { name: m[1], role: ROLE_AS[m[2]] || m[2] || "" };
+  }
+
+  // ── 광고 — «축복» 줄 아래부터 «성경봉독» 줄 위까지, «1.» 로 시작하는 줄부터 ──
+  let adsBox = null, adsLines = [];
+  const adsTop = (bless || prayer)?.line.y1, adsBottom = passage?.line.y0;
+  if (adsTop != null && adsBottom != null) {
+    let body = lines.filter((l) => l.y0 > adsTop - H * 0.2 && l.y1 < adsBottom + H * 0.2);
+    const first = body.findIndex((l) => l.cells.some((c) => /^1\s*[.,)]\s*[가-힣]/.test(c.trim())));
+    if (first >= 0) body = body.slice(first);
+    if (body.length) {
+      // 광고 칸의 왼쪽 끝 — 시간·내용 칸과 한 줄로 읽힌 줄(훨씬 왼쪽에서 시작)은 빼고 가장 왼쪽
+      const mid = median(body.map((l) => l.x0));
+      const left = Math.min(...body.map((l) => l.x0).filter((x) => x >= mid - H * 4));
+      adsLines = body.map((l) => (l.x0 >= left - H ? l.text.trim() : l.cells[l.cells.length - 1]).replace(/\s+/g, " "));
+      adsBox = {
+        left: Math.max(0, Math.floor(left - H * 1.2)), top: Math.max(0, Math.floor(body[0].y0 - H * 0.5)),
+        // 광고는 비고 칸까지 이어 쓰므로 오른쪽은 표의 끝(쪽에서 가장 오른쪽 글자)까지 잡습니다
+        right: Math.ceil(Math.max(...lines.map((l) => l.x1)) + H * 0.3),
+        bottom: Math.ceil(body[body.length - 1].y1 + H * 0.5),
+      };
+    }
+  }
+
+  // ── 날짜 — 맨 위의 «26. 12. 6» ──
+  let date = "";
+  for (const l of lines.slice(0, 8)) {
+    const m = /(\d{2})\s*[.,]\s*(\d{1,2})\s*[.,]\s*(\d{1,2})\s*$/.exec(l.text);
+    if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) {
+      date = `20${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+      break;
+    }
+  }
+
+  return {
+    date, songs, prayer: who,
+    passage: passage?.text || "", sermon: sermon?.text || "", closing: closing?.text || "",
+    adsBox, adsLines,
+  };
+}
+
+// ── 찬양 모음에서 제목 찾기 ───────────────────────────────
+
+const keyOf = (s) => String(s ?? "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+function dice(a, b) {
+  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
+  const grams = new Map();
+  for (let i = 0; i < a.length - 1; i++) grams.set(a.slice(i, i + 2), (grams.get(a.slice(i, i + 2)) || 0) + 1);
+  let hit = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const g = b.slice(i, i + 2), n = grams.get(g) || 0;
+    if (n) { hit++; grams.set(g, n - 1); }
+  }
+  return (2 * hit) / (a.length + b.length - 2);
+}
+
+/** 큐시트에 적힌 제목과 가장 가까운 곡. 글자 인식이 조금 틀려도 찾도록 비슷한 정도로 고릅니다. */
+export function findSong(title, songs) {
+  const k = keyOf(title);
+  if (!k) return null;
+  let best = null, score = 0;
+  for (const s of songs) {
+    const t = keyOf(s.title);
+    if (!t) continue;
+    let sc = t === k ? 1 : dice(k, t);
+    if (sc < 1 && (t.includes(k) || k.includes(t)) && Math.min(t.length, k.length) >= 4) sc = Math.max(sc, 0.9);
+    if (sc > score) { best = s; score = sc; }
+  }
+  return score >= 0.72 ? { song: best, exact: score === 1 } : null;
+}
+
+/** «주님의 선하심 + Majesty» 처럼 이어 부르는 곡은 하나씩 찾아 가사를 이어 붙입니다. */
+export function findMedley(title, songs) {
+  const parts = String(title).split(/\s*\+\s*/).map((t) => t.trim()).filter(Boolean);
+  const found = parts.map((t) => ({ asked: t, hit: findSong(t, songs) }));
+  return {
+    title: found.map((f) => f.hit?.song.title || f.asked).join(" + "),
+    lyrics: found.filter((f) => f.hit).map((f) => f.hit.song.lyrics.trim()).join("\n\n"),
+    missing: found.filter((f) => !f.hit).map((f) => f.asked),
+    single: found.length === 1 ? found[0].hit?.song || null : null,
+  };
+}
+
+// ── 글자 인식 ─────────────────────────────────────────────
+
+/** 큐시트에서 칸이 좁아 다음 줄로 넘어간 문장을 한 줄로 다시 잇습니다. */
+export function joinWrapped(lines) {
+  const out = [];
+  for (const line of lines) {
+    const prev = out[out.length - 1];
+    const fresh = /^(\d{1,2}\s*[.,)]|[-–—•·*※◆(（]|[^\s:]{1,6}\s?:)/.test(line);   // 번호 · 줄표 · «주제:» 꼴은 새 줄
+    if (prev && !fresh && !/[.!?)”"]$/.test(prev)) out[out.length - 1] = `${prev} ${line}`;
+    else out.push(line);
+  }
+  return out;
+}
+
+/**
+ * 큐시트 그림을 읽습니다. 두 번 읽습니다 —
+ * ① 전체를 읽어 줄·칸을 잡고, ② 광고 칸만 잘라 한글만으로 다시 읽습니다 (더 정확합니다).
+ * @param image     File · Blob · 경로
+ * @param onStep    진행 알림 (글)
+ * @param Tesseract 시험할 때 바깥에서 넣어 줍니다. 비우면 CDN 에서 불러옵니다.
+ */
+export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
+  if (!Tesseract) {
+    onStep("글자 인식기를 불러오는 중…");
+    if (!globalThis.Tesseract) await loadScript(TESSERACT_SRC);
+    Tesseract = globalThis.Tesseract;
+  }
+  onStep("한글 자료를 준비하는 중… (처음 한 번은 조금 걸립니다)");
+  const worker = await Tesseract.createWorker(["kor", "eng"], 1, {
+    logger: (m) => { if (m.status === "recognizing text") onStep(`큐시트를 읽는 중… ${Math.round(m.progress * 100)}%`); },
+  });
+  try {
+    const page = await worker.recognize(image, {}, { text: true, blocks: true });
+    const lines = linesOf(page.data);
+    if (!lines.length) throw new Error("그림에서 글자를 찾지 못했습니다.");
+    const cue = parseCueSheet(lines);
+    if (cue.adsBox) {
+      // 영어를 섞어 읽으면 한글을 영문자로 잘못 읽는 일이 잦아서, 광고는 한글만으로 읽습니다
+      onStep("광고를 다시 읽는 중…");
+      const b = cue.adsBox;
+      await worker.reinitialize(["kor"]);
+      await worker.setParameters({ tessedit_pageseg_mode: "4", preserve_interword_spaces: "1" });
+      const ads = await worker.recognize(image,
+        { rectangle: { left: b.left, top: b.top, width: b.right - b.left, height: b.bottom - b.top } });
+      const again = String(ads.data.text || "").split(/\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+      if (again.length >= cue.adsLines.length * 0.7) cue.adsLines = again;
+    }
+    cue.ads = joinWrapped(cue.adsLines).join("\n");
+    return cue;
+  } finally {
+    await worker.terminate();
+  }
+}

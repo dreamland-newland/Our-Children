@@ -5,6 +5,7 @@
 import { state, isActive, api } from "../data.js";
 import { esc, toast, confirmDialog } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
+import { readCueSheet, findMedley } from "../cuesheet.js";
 import { buildSubtitle, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
 
 const TEMPLATE_FILE = "./assets/templates/subtitle-template.pptx";
@@ -129,6 +130,8 @@ export function html() {
     </div>
     <div class="page-actions">
       <button class="btn btn-sm" id="subClear" type="button">모두 지우기</button>
+      <button class="btn" id="subCue" type="button" title="큐시트 그림을 읽어 아래 칸을 채웁니다">🖼 큐시트로 채우기</button>
+      <input type="file" id="subCueFile" accept="image/*" hidden>
       <button class="btn btn-primary" id="subMake" type="button">📥 자막 PPT 만들기</button>
     </div>
   </div>
@@ -366,6 +369,68 @@ export function mount(root) {
     root.querySelectorAll("[data-k]").forEach((el) => { el.value = f[el.dataset.k]; });
     root.querySelector("#subResult").innerHTML = "";
     sync();
+  });
+
+  // ── 큐시트 그림을 읽어 칸 채우기 ──
+  const cueBtn = root.querySelector("#subCue"), cueFile = root.querySelector("#subCueFile");
+  cueBtn.addEventListener("click", () => cueFile.click());
+  cueFile.addEventListener("change", async () => {
+    const file = cueFile.files[0];
+    cueFile.value = "";
+    if (!file) return;
+    const filled = [...SONGS.map(([k]) => f[k]), f.ads, f.prayerName, f.sermonTitle, f.sermonPassage].some((v) => String(v).trim());
+    if (filled && !(await confirmDialog("지금 적어 둔 내용을 큐시트에서 읽은 내용으로 바꿉니다. 계속할까요?",
+      { danger: false, okText: "큐시트로 채우기" }))) return;
+    const out = root.querySelector("#subResult");
+    const label = cueBtn.textContent;
+    cueBtn.disabled = true;
+    const step = (msg) => { cueBtn.textContent = msg.length > 16 ? "읽는 중…" : msg; out.innerHTML = `<div class="card card-pad sub-result">${esc(msg)}</div>`; };
+    try {
+      const cue = await readCueSheet(file, step);
+      if (!songs.length) songs = await store.list();
+      const notes = [];
+      const put = (key, value) => { f[key] = value; const el = root.querySelector(`[data-k="${key}"]`); if (el) el.value = value; };
+      const putSong = (key, label2, asked) => {
+        if (!asked) { notes.push({ bad: true, text: `${label2}: 큐시트에서 찾지 못했습니다.` }); return; }
+        const m = findMedley(asked, songs);
+        put(key + "Title", m.single ? m.single.title : m.title);
+        put(key, m.lyrics);
+        notes.push(m.missing.length
+          ? { bad: true, text: `${label2}: «${asked}» — 찬양 모음에 없는 곡: ${m.missing.join(", ")} (가사를 직접 넣어 주세요)` }
+          : { text: `${label2}: «${m.title}» 가사를 채웠습니다.` });
+      };
+      putSong("song1", "찬양 1", cue.songs[0]);
+      putSong("song2", "찬양 2", cue.songs[1]);
+      putSong("song3", "찬양 3", cue.songs[2]);
+      putSong("closing", "결단 찬양", cue.closing);
+      if (cue.prayer) {
+        put("prayerName", cue.prayer.name);
+        if (ROLES.includes(cue.prayer.role)) put("prayerRole", cue.prayer.role);
+        notes.push({ text: `예배를 위한 기도: ${cue.prayer.name} ${cue.prayer.role}`.trim() });
+      } else notes.push({ bad: true, text: "예배를 위한 기도: 이름을 찾지 못했습니다." });
+      put("sermonTitle", cue.sermon); put("sermonPassage", cue.passage);
+      notes.push(cue.sermon || cue.passage
+        ? { text: `설교: ${cue.sermon || "(제목 없음)"} · ${cue.passage || "(본문 없음)"}` }
+        : { bad: true, text: "설교: 제목과 본문을 찾지 못했습니다." });
+      put("ads", cue.ads || "");
+      notes.push(cue.ads ? { text: `광고: ${adsNote(cue.ads)}` } : { bad: true, text: "광고: 찾지 못했습니다." });
+      if (cue.date) put("date", cue.date);
+      saveForm(); sync();
+      out.innerHTML = `
+        <div class="card card-pad sub-result">
+          <b>큐시트에서 읽은 내용으로 채웠습니다.</b>
+          <ul class="sub-cue">${notes.map((n) => `<li${n.bad ? ' class="bad"' : ""}>${esc(n.text)}</li>`).join("")}</ul>
+          <div class="form-note warn-note" style="margin:10px 0 0">그림에서 글자를 읽은 것이라 <b>틀린 글자가 섞여 있을 수 있습니다.</b>
+            특히 광고 문장과 이름·성경 본문은 큐시트와 한 번 맞춰 보고 PPT 를 만드세요.</div>
+        </div>`;
+      out.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (err) {
+      console.error(err);
+      out.innerHTML = "";
+      toast(err.message || "큐시트를 읽지 못했습니다.", "err");
+    } finally {
+      cueBtn.disabled = false; cueBtn.textContent = label;
+    }
   });
 
   const btn = root.querySelector("#subMake");
