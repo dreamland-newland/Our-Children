@@ -5,7 +5,7 @@
 import { state, isActive, api } from "../data.js";
 import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
-import { readCueSheet, findMedley } from "../cuesheet.js";
+import { readCueSheet, findMedley, pickTitle } from "../cuesheet.js";
 import { buildSubtitle, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
 
 const TEMPLATE_FILE = "./assets/templates/subtitle-template.pptx";
@@ -503,7 +503,8 @@ export function mount(root, rerender = () => {}) {
       if (!songs.length) songs = await store.list();
       const notes = [];
       const put = (key, value) => { f[key] = value; const el = root.querySelector(`[data-k="${key}"]`); if (el) el.value = value; };
-      const putSong = (key, label2, asked) => {
+      const putSong = (key, label2, asked, alt) => {
+        asked = pickTitle(asked, alt, songs);   // 두 가지로 읽은 제목 가운데 찬양 모음에 있는 쪽
         if (!asked) { notes.push({ bad: true, text: `${label2}: 큐시트에서 찾지 못했습니다.` }); return; }
         const m = findMedley(asked, songs);
         put(key + "Title", m.single ? m.single.title : m.title);
@@ -514,11 +515,12 @@ export function mount(root, rerender = () => {}) {
       };
       //  큐시트의 곡 수에 맞춰 칸 수를 정합니다 (세 곡보다 적어도 칸은 셋을 둡니다)
       const before = songCount();
-      const asked = Array.from(cue.songs, (t) => t || "");
+      const alts = cue.songsAlt || [];
+      const asked = Array.from({ length: Math.max(cue.songs.length, alts.length) }, (_, i) => cue.songs[i] || alts[i] || "");
       for (const k of praiseKeys()) { f[k] = ""; f[k + "Title"] = ""; }
       setSongCount(asked.length);
-      praiseKeys().forEach((k, i) => putSong(k, `찬양 ${i + 1}`, asked[i]));
-      putSong("closing", "결단 찬양", cue.closing);
+      praiseKeys().forEach((k, i) => putSong(k, `찬양 ${i + 1}`, asked[i], alts[i]));
+      putSong("closing", "결단 찬양", cue.closing, cue.closingAlt);
       if (cue.prayer) {
         put("prayerName", cue.prayer.name);
         if (ROLES.includes(cue.prayer.role)) put("prayerRole", cue.prayer.role);

@@ -190,6 +190,23 @@ export function findMedley(title, songs) {
   };
 }
 
+/**
+ * 같은 제목을 두 가지로 읽은 것(a: 한글+영어, b: 한글만) 가운데 찬양 모음에 있는 쪽을 고릅니다.
+ * «A + B» 처럼 이어 부르는 곡은 곡마다 따로 고릅니다.
+ */
+export function pickTitle(a, b, songs) {
+  if (!a || !b || a === b) return a || b || "";
+  const pa = String(a).split(/\s*\+\s*/), pb = String(b).split(/\s*\+\s*/);
+  if (pa.length !== pb.length) return findMedley(b, songs).missing.length < findMedley(a, songs).missing.length ? b : a;
+  //  모음에 둘 다 없을 때: 한쪽에 영문자가 끼어 있고 다른 쪽은 온전히 한글이면 한글 쪽이 맞습니다
+  const hangulOnly = (t) => /^[가-힣\s,.!?'’()0-9]+$/.test(t) && /[가-힣]{2}/.test(t);
+  return pa.map((t, i) => {
+    if (findSong(t, songs)) return t;
+    if (findSong(pb[i], songs)) return pb[i];
+    return /[A-Za-z]/.test(t) && hangulOnly(pb[i]) ? pb[i] : t;
+  }).join(" + ");
+}
+
 // ── 글자 인식 ─────────────────────────────────────────────
 
 /** 큐시트에서 칸이 좁아 다음 줄로 넘어간 문장을 한 줄로 다시 잇습니다. */
@@ -262,13 +279,20 @@ export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
       const pad = (y, k = 0.3) => y && { top: y.top - H * k, bottom: y.bottom + H * k };
 
       onStep("찬양·기도·설교 칸을 다시 읽는 중…");
-      if (cue.at.songs) {
-        const again = songsOf(await read({ top: cue.at.songs.top + H * 0.1, bottom: cue.at.songs.bottom - H * 0.1 }, "6"));
+      const songBox = cue.at.songs && { top: cue.at.songs.top + H * 0.1, bottom: cue.at.songs.bottom - H * 0.1 };
+      if (songBox) {
+        const again = songsOf(await read(songBox, "6"));
         if (again.filter(Boolean).length >= cue.songs.filter(Boolean).length) cue.songs = again;
       }
+      //  결단 찬양 — 영어 제목일 때를 위해 영어를 섞은 읽기도 하나 받아 둡니다
+      const one2 = async (y) => ((await read(y && { ...pad(y), left: left + Math.round(H * 1.1) }, "7"))[0] || "").replace(/^[|ㅣ\s]+/, "");
+      cue.closingAlt = await one2(cue.at.closing);
 
       // 영어를 섞어 읽으면 한글을 영문자로 잘못 읽는 일이 잦아서, 나머지는 한글만으로 읽습니다
       await worker.reinitialize(["kor"]);
+      //  찬양 제목도 한글만으로 한 번 더 — 영어를 섞으면 «선하심» 을 «etd» 처럼 읽는 일이 있습니다.
+      //  어느 쪽이 맞는지는 찬양 모음에 있는 제목과 맞춰 보고 고릅니다 (화면 쪽에서).
+      cue.songsAlt = songBox ? songsOf(await read(songBox, "6")) : [];
       //  한 줄짜리 칸 — 칸 왼쪽 세로선이 «|» 로 읽히지 않게 조금 안쪽부터
       const one = async (y) => ((await read(y && { ...pad(y), left: left + Math.round(H * 1.1) }, "7"))[0] || "").replace(/^[|ㅣ\s]+/, "");
       const who = whoOf(await one(cue.at.prayer));
