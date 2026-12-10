@@ -2365,6 +2365,8 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sub-warn { color: var(--warning); font-weight: 550; }
 .sub-result { font-size: 14px; }
 .sub-done { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
+.sub-songcount { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.sub-songcount .hint { font-size: 11.5px; color: var(--text-muted); }
 .sub-cuebtns { display: flex; gap: 6px; margin: 8px 0 6px; }
 .sub-topleft { display: grid; gap: 14px; align-content: start; }
 .sub-topleft .sub-h, .sub-topright .sub-h { margin-bottom: 0; }

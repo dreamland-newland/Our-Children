@@ -221,6 +221,31 @@ class Deck {
 
   /** 본보기 장(proto)을 베껴 새 장을 만들고, anchor 장 «앞» 에 끼워 넣습니다. */
   async insertBefore(anchor, section, proto, xml) {
+    const slide = await this.make(proto, xml);
+    this.slides.splice(this.slides.indexOf(anchor), 0, slide);
+    section.ids.splice(section.ids.indexOf(anchor.id), 0, slide.id);
+    return slide;
+  }
+
+  /** 새 장을 만들어 anchor 장 «뒤» 에 넣고, section 의 맨 끝 장으로 올립니다. */
+  async insertAfter(anchor, section, proto, xml) {
+    const slide = await this.make(proto, xml);
+    this.slides.splice(this.slides.indexOf(anchor) + 1, 0, slide);
+    section.ids.push(slide.id);
+    return slide;
+  }
+
+  /** prev 구역 바로 뒤에 빈 구역을 하나 만듭니다. */
+  addSectionAfter(prev, name) {
+    const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("").toUpperCase();
+    const guid = `${hex(8)}-${hex(4)}-${hex(4)}-${hex(4)}-${hex(12)}`;
+    const section = { attrs: ` name="${xmlEsc(name).replace(/"/g, "&quot;")}" id="{${guid}}"`, name, ids: [] };
+    this.sections.splice(this.sections.indexOf(prev) + 1, 0, section);
+    return section;
+  }
+
+  /** 본보기 장(proto)을 베낀 새 장 파일을 만듭니다 (아직 순서에는 넣지 않습니다). */
+  async make(proto, xml) {
     const n = this.nextNum++, rid = `rId${this.nextRid++}`, id = String(this.nextId++);
     const path = `ppt/slides/slide${n}.xml`;
     const stamp = String(Math.floor(Math.random() * 4294967295));
@@ -231,10 +256,7 @@ class Deck {
     this.types = this.types.replace("</Types>", `<Override PartName="/${path}" ContentType="${CT_SLIDE}"/></Types>`);
     this.rels = this.rels.replace("</Relationships>",
       `<Relationship Id="${rid}" Type="${REL_SLIDE}" Target="slides/slide${n}.xml"/></Relationships>`);
-    const slide = { id, rid, path, tag: `<p:sldId id="${id}" r:id="${rid}"/>` };
-    this.slides.splice(this.slides.indexOf(anchor), 0, slide);
-    section.ids.splice(section.ids.indexOf(anchor.id), 0, id);
-    return slide;
+    return { id, rid, path, tag: `<p:sldId id="${id}" r:id="${rid}"/>` };
   }
 
   /** 구역 안의 old 장들을 새 장들로 바꿉니다. (본보기는 old 의 첫 장) */
@@ -285,14 +307,34 @@ function spanOf(deck, section, picked) {
   return all.slice(a, b + 1);
 }
 
-async function fillLyrics(deck, section, slides) {
+/** 구역의 첫 가사 장을 본보기로, 가사 장들의 XML 을 만듭니다. */
+async function lyricSlides(deck, section, slides) {
   const texts = await textSlides(deck, section);
   if (!texts.length) throw new Error("본보기로 삼을 가사 장이 없습니다.");
   const proto = texts[0];
   const tb = textBody(proto.xml);
   const st = styleOf(tb.paras.find((p) => p.includes("<a:r>")));
-  const xmls = slides.map((lines) => withParas(proto.xml, tb, lines.map((l) => makePara(st, l))));
+  return { texts, proto, xmls: slides.map((lines) => withParas(proto.xml, tb, lines.map((l) => makePara(st, l)))) };
+}
+
+async function fillLyrics(deck, section, slides) {
+  const { texts, xmls } = await lyricSlides(deck, section, slides);
   await deck.replaceRun(section, spanOf(deck, section, texts), xmls);
+}
+
+/**
+ * 찬양이 틀보다 많을 때: 앞 찬양 구역(prev) 바로 뒤에 새 구역을 만들고,
+ * 앞 구역과 같은 모양의 가사 장 + 끝의 빈 장(곡 사이에 쉬는 검은 화면)을 넣습니다.
+ */
+async function addSongSection(deck, prev, name, slides) {
+  const { texts, proto, xmls } = await lyricSlides(deck, prev, slides);
+  const all = deck.slidesOf(prev);
+  const tail = all.slice(all.indexOf(texts[texts.length - 1].slide) + 1);     // 가사 뒤의 빈 장들
+  const section = deck.addSectionAfter(prev, name);
+  let after = all[all.length - 1];
+  for (const xml of xmls) after = await deck.insertAfter(after, section, proto.slide, xml);
+  for (const b of tail) after = await deck.insertAfter(after, section, b, await deck.read(b.path));
+  return section;
 }
 
 async function fillAds(deck, section, slides) {
@@ -366,9 +408,23 @@ export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) 
     const slides = splitLyrics(text, per);
     return run(label, names, slides.length > 0, async (sec) => { await fillLyrics(deck, sec, slides); return slides.length; });
   };
-  await lyric("찬양 1", ["찬양1"], input.songs?.[0]);
-  await lyric("찬양 2", ["찬양2"], input.songs?.[1]);
-  await lyric("찬양 3", ["찬양3"], input.songs?.[2]);
+  // 찬양은 몇 곡이든 받습니다. 틀에 «찬양 N» 구역이 없으면 앞 찬양 구역 뒤에 새로 만듭니다.
+  const list = input.songs || [];
+  let lastSong = null;
+  for (let i = 0; i < Math.max(3, list.length); i++) {
+    const n = i + 1, label = `찬양 ${n}`;
+    const section = deck.sections.find((x) => norm(x.name) === `찬양${n}`);
+    if (section) { lastSong = section; await lyric(label, [`찬양${n}`], list[i]); continue; }
+    const slides = splitLyrics(list[i], per);
+    if (!slides.length) continue;
+    if (!lastSong) { skipped.push({ name: label, why: `«찬양${n}» 구역이 틀 파일에 없습니다.` }); continue; }
+    try {
+      lastSong = await addSongSection(deck, lastSong, lastSong.name.replace(/\d+(?!.*\d)/, String(n)), slides);
+      done.push({ name: `${label} (구역을 새로 만들었습니다)`, slides: slides.length });
+    } catch (err) {
+      skipped.push({ name: label, why: err.message });
+    }
+  }
 
   const who = [input.prayer?.name, input.prayer?.role].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
   await run("예배를 위한 기도", ["예배를위한기도"], !!String(input.prayer?.name || "").trim(),

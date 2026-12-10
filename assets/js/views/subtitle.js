@@ -21,7 +21,7 @@ function nextSunday() {
 }
 
 const blank = () => ({
-  date: nextSunday(), perSlide: 2,
+  date: nextSunday(), perSlide: 2, songCount: MIN_SONGS,
   song1: "", song2: "", song3: "", closing: "",
   song1Title: "", song2Title: "", song3Title: "", closingTitle: "",
   prayerName: "", prayerRole: ROLES[0],
@@ -86,9 +86,19 @@ const fileOfTitle = (title) => `${String(title).replace(/[\\/:*?"<>|]/g, " ").tr
 let onCuePaste = null;      // 이 화면에 걸어 둔 «붙여넣기» 듣개 (화면을 다시 그릴 때 갈아 끼웁니다)
 let customFile = null;      // 다른 틀 파일을 골랐을 때 (이 화면을 떠나면 잊습니다)
 
-const SONGS = [
-  ["song1", "찬양 1"], ["song2", "찬양 2"], ["song3", "찬양 3"], ["closing", "결단 찬양"],
-];
+//  찬양은 보통 세 곡이지만 더 부르는 주도 있어서, 곡 수(songCount)만큼 칸을 그립니다.
+const MIN_SONGS = 3, MAX_SONGS = 9;
+const songCount = () => Math.min(MAX_SONGS, Math.max(MIN_SONGS, +loadForm().songCount || MIN_SONGS));
+const praiseKeys = () => Array.from({ length: songCount() }, (_, i) => `song${i + 1}`);
+/** [칸 이름, 보여 줄 이름] — 찬양 1…N, 그리고 결단 찬양 */
+const songList = () => [...praiseKeys().map((k, i) => [k, `찬양 ${i + 1}`]), ["closing", "결단 찬양"]];
+/** 곡 수를 바꿉니다 (없던 칸은 빈 글로 만들어 둡니다). */
+function setSongCount(n) {
+  const f = loadForm();
+  f.songCount = Math.min(MAX_SONGS, Math.max(MIN_SONGS, n));
+  for (const k of praiseKeys()) { f[k] ??= ""; f[k + "Title"] ??= ""; }
+}
+let cueDone = null;         // 큐시트로 곡 수가 늘어 화면을 다시 그릴 때, 읽은 결과를 넘겨 둡니다
 
 function lyricNote(text, per) {
   const slides = splitLyrics(text, per);
@@ -192,7 +202,12 @@ export function html() {
         <input type="file" id="subSongFile" accept=".txt,.zip" multiple hidden>
       </div>
       <datalist id="subSongs"></datalist>
-      <div class="grid grid-2">${SONGS.map(songField).join("")}</div>
+      <div class="grid grid-2">${songList().map(songField).join("")}</div>
+      <div class="sub-songcount">
+        <button class="btn btn-sm" type="button" id="subSongAdd"${songCount() >= MAX_SONGS ? " disabled" : ""}>＋ 찬양 추가 (찬양 ${songCount() + 1})</button>
+        ${songCount() > MIN_SONGS ? `<button class="btn btn-sm btn-ghost" type="button" id="subSongDrop">찬양 ${songCount()} 빼기</button>` : ""}
+        <span class="hint">찬양이 세 곡보다 많으면 PPT 에 «찬양 ${MIN_SONGS + 1}» 구역부터 새로 만들어 넣습니다.</span>
+      </div>
     </section>
 
     <section class="card card-pad">
@@ -233,17 +248,17 @@ export function html() {
   </div>`;
 }
 
-export function mount(root) {
+export function mount(root, rerender = () => {}) {
   const f = loadForm();
   const note = (key, htmlText) => { const el = root.querySelector(`[data-note="${key}"]`); if (el) el.innerHTML = htmlText; };
   const sync = () => {
-    for (const [key] of SONGS) note(key, lyricNote(f[key], f.perSlide));
+    for (const [key] of songList()) note(key, lyricNote(f[key], f.perSlide));
     note("ads", adsNote(f.ads));
     note("prayer", f.prayerName.trim()
       ? `«${esc(f.prayerName.trim())} ${esc(f.prayerRole)}» 로 들어갑니다.`
       : "비워 두면 틀 파일에 있는 이름이 그대로 남습니다.");
     // 찬양 모음: 제목이 저장된 곡과 같을 때만 «삭제» 를 보여 줍니다
-    for (const [key] of SONGS) {
+    for (const [key] of songList()) {
       const del = root.querySelector(`[data-del="${key}"]`);
       if (del) del.hidden = !songByTitle(f[key + "Title"]);
     }
@@ -381,12 +396,32 @@ export function mount(root) {
   root.querySelector("#subUnpick").addEventListener("click", () => { customFile = null; showFile(); });
 
   root.querySelector("#subClear").addEventListener("click", () => {
-    Object.assign(f, blank(), { date: f.date, perSlide: f.perSlide });
+    const keep = { date: f.date, perSlide: f.perSlide };
+    for (const k of Object.keys(f)) delete f[k];
+    Object.assign(f, blank(), keep);
     saveForm();
-    root.querySelectorAll("[data-k]").forEach((el) => { el.value = f[el.dataset.k]; });
-    root.querySelector("#subResult").innerHTML = "";
-    sync();
+    rerender();
   });
+
+  // ── 찬양 곡 수 늘리기 · 줄이기 ──
+  root.querySelector("#subSongAdd").addEventListener("click", () => {
+    setSongCount(songCount() + 1); saveForm(); rerender();
+    document.getElementById(`sub-song${songCount()}`)?.scrollIntoView({ block: "center" });
+  });
+  root.querySelector("#subSongDrop")?.addEventListener("click", async () => {
+    const n = songCount(), last = `song${n}`;
+    if (String(f[last] || "").trim() && !(await confirmDialog(`찬양 ${n} 칸을 뺄까요? 적어 둔 가사도 함께 지워집니다.`, { okText: "빼기" }))) return;
+    delete f[last]; delete f[last + "Title"];
+    setSongCount(n - 1); saveForm(); rerender();
+    document.getElementById(`sub-song${songCount()}`)?.scrollIntoView({ block: "center" });
+  });
+
+  //  큐시트로 곡 수가 늘어 화면을 새로 그린 직후 — 읽은 결과와 그림을 다시 보여 줍니다
+  if (cueDone) {
+    const done = cueDone; cueDone = null;
+    root.querySelector("#subResult").innerHTML = done.html;
+    queueMicrotask(() => { const img = root.querySelector("#subCueImg"); if (img && done.file) { img.src = URL.createObjectURL(done.file); img.hidden = false; root.querySelector("#subCueMsg").hidden = true; } });
+  }
 
   // ── 큐시트 그림을 읽어 칸 채우기 ──
   const cueBtn = root.querySelector("#subCue"), cueFile = root.querySelector("#subCueFile");
@@ -446,7 +481,7 @@ export function mount(root) {
     try { await fillFromCueNow(file); } finally { cueBusy = false; }
   }
   async function fillFromCueNow(file) {
-    const filled = [...SONGS.map(([k]) => f[k]), f.ads, f.prayerName, f.sermonTitle, f.sermonPassage].some((v) => String(v).trim());
+    const filled = [...songList().map(([k]) => f[k]), f.ads, f.prayerName, f.sermonTitle, f.sermonPassage].some((v) => String(v).trim());
     if (filled && !(await confirmDialog("지금 적어 둔 내용을 큐시트에서 읽은 내용으로 바꿉니다. 계속할까요?",
       { danger: false, okText: "큐시트로 채우기" }))) return;
     const out = root.querySelector("#subResult");
@@ -469,9 +504,12 @@ export function mount(root) {
           ? { bad: true, text: `${label2}: «${asked}» — 찬양 모음에 없는 곡: ${m.missing.join(", ")} (가사를 직접 넣어 주세요)` }
           : { text: `${label2}: «${m.title}» 가사를 채웠습니다.` });
       };
-      putSong("song1", "찬양 1", cue.songs[0]);
-      putSong("song2", "찬양 2", cue.songs[1]);
-      putSong("song3", "찬양 3", cue.songs[2]);
+      //  큐시트의 곡 수에 맞춰 칸 수를 정합니다 (세 곡보다 적어도 칸은 셋을 둡니다)
+      const before = songCount();
+      const asked = Array.from(cue.songs, (t) => t || "");
+      for (const k of praiseKeys()) { f[k] = ""; f[k + "Title"] = ""; }
+      setSongCount(asked.length);
+      praiseKeys().forEach((k, i) => putSong(k, `찬양 ${i + 1}`, asked[i]));
       putSong("closing", "결단 찬양", cue.closing);
       if (cue.prayer) {
         put("prayerName", cue.prayer.name);
@@ -486,13 +524,20 @@ export function mount(root) {
       notes.push(cue.ads ? { text: `광고: ${adsNote(cue.ads)}` } : { bad: true, text: "광고: 찾지 못했습니다." });
       if (cue.date) put("date", cue.date);
       saveForm(); sync();
-      out.innerHTML = `
+      const report = `
         <div class="card card-pad sub-result">
           <b>큐시트에서 읽은 내용으로 채웠습니다.</b>
           <ul class="sub-cue">${notes.map((n) => `<li${n.bad ? ' class="bad"' : ""}>${esc(n.text)}</li>`).join("")}</ul>
           <div class="form-note warn-note" style="margin:10px 0 0">그림에서 글자를 읽은 것이라 <b>틀린 글자가 섞여 있을 수 있습니다.</b>
             특히 광고 문장과 이름·성경 본문은 큐시트와 한 번 맞춰 보고 PPT 를 만드세요.</div>
         </div>`;
+      if (songCount() !== before) {            // 칸 수가 달라졌으면 화면을 새로 그립니다
+        cueDone = { html: report, file };
+        rerender();
+        document.getElementById("subResult")?.scrollIntoView({ block: "nearest" });
+        return;
+      }
+      out.innerHTML = report;
       out.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (err) {
       console.error(err);
@@ -529,7 +574,7 @@ async function make(f) {
     data = await res.arrayBuffer();
   }
   const result = await buildSubtitle(JSZip, data, {
-    songs: [f.song1, f.song2, f.song3], closing: f.closing, perSlide: +f.perSlide || 2,
+    songs: praiseKeys().map((k) => f[k]), closing: f.closing, perSlide: +f.perSlide || 2,
     prayer: { name: f.prayerName, role: f.prayerRole },
     ads: f.ads,
     sermon: { title: f.sermonTitle, passage: f.sermonPassage },
