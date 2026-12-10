@@ -2365,5 +2365,6 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sub-warn { color: var(--warning); font-weight: 550; }
 .sub-result { font-size: 14px; }
 .sub-done { margin-top: 4px; font-size: 13px; color: var(--text-secondary); }
+.sub-cuebtns { display: inline-flex; gap: 6px; }
 .sub-cue { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--text-secondary); display: grid; gap: 3px; }
 .sub-cue .bad { color: var(--critical); font-weight: 550; }

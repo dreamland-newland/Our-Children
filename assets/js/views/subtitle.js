@@ -83,6 +83,7 @@ function decodeText(buf) {
 const titleOfFile = (name) => String(name).split(/[\\/]/).pop().replace(/\.txt$/i, "").trim();
 const fileOfTitle = (title) => `${String(title).replace(/[\\/:*?"<>|]/g, " ").trim() || "찬양"}.txt`;
 
+let onCuePaste = null;      // 이 화면에 걸어 둔 «붙여넣기» 듣개 (화면을 다시 그릴 때 갈아 끼웁니다)
 let customFile = null;      // 다른 틀 파일을 골랐을 때 (이 화면을 떠나면 잊습니다)
 
 const SONGS = [
@@ -126,11 +127,15 @@ export function html() {
   <div class="page-head">
     <div>
       <h1>예배 자막</h1>
-      <p>이번 주에 바뀌는 것만 적으면 틀에 끼워 넣어 파워포인트 파일로 내려받습니다.</p>
+      <p>이번 주에 바뀌는 것만 적으면 틀에 끼워 넣어 파워포인트 파일로 내려받습니다.
+         큐시트 그림을 복사한 뒤 이 화면에서 <b>Ctrl+V</b> 를 누르면 칸을 알아서 채웁니다.</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-sm" id="subClear" type="button">모두 지우기</button>
-      <button class="btn" id="subCue" type="button" title="큐시트 그림을 읽어 아래 칸을 채웁니다">🖼 큐시트로 채우기</button>
+      <span class="sub-cuebtns">
+        <button class="btn" id="subCue" type="button" title="큐시트 그림 파일을 골라 아래 칸을 채웁니다">🖼 큐시트로 채우기</button>
+        <button class="btn" id="subCuePaste" type="button" title="복사해 둔 큐시트 그림을 붙여 넣습니다 (Ctrl+V 와 같습니다)">📋 붙여넣기</button>
+      </span>
       <input type="file" id="subCueFile" accept="image/*" hidden>
       <button class="btn btn-primary" id="subMake" type="button">📥 자막 PPT 만들기</button>
     </div>
@@ -374,10 +379,40 @@ export function mount(root) {
   // ── 큐시트 그림을 읽어 칸 채우기 ──
   const cueBtn = root.querySelector("#subCue"), cueFile = root.querySelector("#subCueFile");
   cueBtn.addEventListener("click", () => cueFile.click());
-  cueFile.addEventListener("change", async () => {
-    const file = cueFile.files[0];
-    cueFile.value = "";
-    if (!file) return;
+  cueFile.addEventListener("change", () => { const file = cueFile.files[0]; cueFile.value = ""; fillFromCue(file); });
+
+  //  큐시트 그림을 복사해 둔 채 이 화면에서 Ctrl+V 를 누르면 바로 읽습니다 (내려받을 필요 없이)
+  document.removeEventListener("paste", onCuePaste);
+  onCuePaste = (e) => {
+    if (!root.isConnected || !root.querySelector("#subCue")) { document.removeEventListener("paste", onCuePaste); return; }
+    const item = [...(e.clipboardData?.items || [])].find((it) => it.kind === "file" && it.type.startsWith("image/"));
+    if (!item) return;                       // 글자를 붙여 넣는 것은 그대로 둡니다
+    e.preventDefault();
+    fillFromCue(item.getAsFile());
+  };
+  document.addEventListener("paste", onCuePaste);
+
+  //  휴대폰처럼 Ctrl+V 가 없는 곳에서는 단추로 붙여 넣습니다
+  root.querySelector("#subCuePaste").addEventListener("click", async () => {
+    try {
+      if (!navigator.clipboard?.read) throw new Error("no-api");
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) { fillFromCue(await item.getType(type)); return; }
+      }
+      toast("복사해 둔 그림이 없습니다. 큐시트 그림을 먼저 복사해 주세요.", "err");
+    } catch {
+      toast("이 브라우저에서는 단추로 붙여 넣을 수 없습니다. Ctrl+V 를 누르거나 «파일 고르기» 를 써 주세요.", "err");
+    }
+  });
+
+  let cueBusy = false;
+  async function fillFromCue(file) {
+    if (!file || cueBusy) return;
+    cueBusy = true;
+    try { await fillFromCueNow(file); } finally { cueBusy = false; }
+  }
+  async function fillFromCueNow(file) {
     const filled = [...SONGS.map(([k]) => f[k]), f.ads, f.prayerName, f.sermonTitle, f.sermonPassage].some((v) => String(v).trim());
     if (filled && !(await confirmDialog("지금 적어 둔 내용을 큐시트에서 읽은 내용으로 바꿉니다. 계속할까요?",
       { danger: false, okText: "큐시트로 채우기" }))) return;
@@ -431,7 +466,7 @@ export function mount(root) {
     } finally {
       cueBtn.disabled = false; cueBtn.textContent = label;
     }
-  });
+  }
 
   const btn = root.querySelector("#subMake");
   btn.addEventListener("click", async () => {
