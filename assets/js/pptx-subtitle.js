@@ -23,7 +23,8 @@ const attr = (tag, name) => (new RegExp(`\\s${name}="([^"]*)"`).exec(tag) || [])
 
 // ── 입력 글 → 장(슬라이드) 나누기 ─────────────────────────
 
-/** 가사: 빈 줄에서 장을 나누고, 한 덩어리가 길면 perSlide 줄씩 다시 나눕니다. */
+/** 가사: 빈 줄(또는 «//» 만 있는 줄)에서 장을 나누고, 한 덩어리가 길면 perSlide 줄씩 다시 나눕니다.
+ *  자막 프로그램에서 쓰던 가사 파일의 맨 위 «<>» 줄은 가사가 아니라서 버립니다. */
 export function splitLyrics(text, perSlide = 2) {
   const n = Math.max(1, Number(perSlide) || 2);
   const slides = [];
@@ -34,7 +35,8 @@ export function splitLyrics(text, perSlide = 2) {
   };
   for (const raw of String(text ?? "").split(/\r?\n/)) {
     const line = raw.trim();
-    if (line) block.push(line); else flush();
+    if (line === "<>") continue;
+    if (line && !/^\/{2,}$/.test(line)) block.push(line); else flush();
   }
   flush();
   return slides;

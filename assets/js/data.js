@@ -420,9 +420,16 @@ const supabaseAdapter = {
 
   // ── 찬양 모음 (예배 자막 화면에서만 씁니다 — 그때그때 불러옵니다) ──
   async listSongs() {
-    const { data, error } = await sb.from("songs").select("id,title,lyrics,updated_at").order("title");
-    if (error) throw new Error(translate(error.message));
-    return data || [];
+    //  서버는 한 번에 1000줄까지만 내주므로, 곡이 많으면 나눠서 받습니다
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from("songs").select("id,title,lyrics,updated_at")
+        .order("title").order("id").range(from, from + 999);
+      if (error) throw new Error(translate(error.message));
+      all.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    return all;
   },
   async saveSong({ id, title, lyrics }) {
     const row = { title: String(title || "").trim(), lyrics: String(lyrics || "") };
