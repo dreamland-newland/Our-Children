@@ -127,38 +127,50 @@ export function html() {
   <div class="page-head">
     <div>
       <h1>예배 자막</h1>
-      <p>이번 주에 바뀌는 것만 적으면 틀에 끼워 넣어 파워포인트 파일로 내려받습니다.
-         큐시트 그림을 복사한 뒤 이 화면에서 <b>Ctrl+V</b> 를 누르면 칸을 알아서 채웁니다.</p>
+      <p>이번 주에 바뀌는 것만 적으면 틀에 끼워 넣어 파워포인트 파일로 내려받습니다.</p>
     </div>
     <div class="page-actions">
       <button class="btn btn-sm" id="subClear" type="button">모두 지우기</button>
-      <span class="sub-cuebtns">
-        <button class="btn" id="subCue" type="button" title="큐시트 그림 파일을 골라 아래 칸을 채웁니다">🖼 큐시트로 채우기</button>
-        <button class="btn" id="subCuePaste" type="button" title="복사해 둔 큐시트 그림을 붙여 넣습니다 (Ctrl+V 와 같습니다)">📋 붙여넣기</button>
-      </span>
-      <input type="file" id="subCueFile" accept="image/*" hidden>
       <button class="btn btn-primary" id="subMake" type="button">📥 자막 PPT 만들기</button>
     </div>
   </div>
 
   <div class="sub-wrap">
     <section class="card card-pad">
-      <h2 class="sub-h">예배 날짜 · 틀</h2>
-      <div class="grid grid-2">
-        <div class="field">
-          <label for="sub-date">예배 날짜</label>
-          <input type="date" id="sub-date" data-k="date" value="${esc(f.date)}">
-          <span class="hint">파일 이름이 됩니다 (예: 261213.pptx)</span>
-        </div>
-        <div class="field">
-          <label for="sub-file">틀 파일</label>
-          <div class="sub-file">
-            <span id="subFileName">${customFile ? esc(customFile.name) : "기본 틀"}</span>
-            <button class="btn btn-sm" type="button" id="subPick">다른 파일 쓰기</button>
-            <button class="btn btn-sm btn-ghost" type="button" id="subUnpick"${customFile ? "" : " hidden"}>기본 틀로</button>
-            <input type="file" id="sub-file" accept=".pptx" hidden>
+      <div class="grid grid-2 sub-top">
+        <div class="sub-topleft">
+          <h2 class="sub-h">예배 날짜 · 틀</h2>
+          <div class="field">
+            <label for="sub-date">예배 날짜</label>
+            <input type="date" id="sub-date" data-k="date" value="${esc(f.date)}">
+            <span class="hint">파일 이름이 됩니다 (예: 261213.pptx)</span>
           </div>
-          <span class="hint">지난주 파일처럼 «구역» 이름이 같은 pptx 면 그 파일을 틀로 쓸 수 있습니다.</span>
+          <div class="field">
+            <label for="sub-file">틀 파일</label>
+            <div class="sub-file">
+              <span id="subFileName">${customFile ? esc(customFile.name) : "기본 틀"}</span>
+              <button class="btn btn-sm" type="button" id="subPick">다른 파일 쓰기</button>
+              <button class="btn btn-sm btn-ghost" type="button" id="subUnpick"${customFile ? "" : " hidden"}>기본 틀로</button>
+              <input type="file" id="sub-file" accept=".pptx" hidden>
+            </div>
+            <span class="hint">지난주 파일처럼 «구역» 이름이 같은 pptx 면 그 파일을 틀로 쓸 수 있습니다.</span>
+          </div>
+        </div>
+        <div class="sub-topright">
+          <h2 class="sub-h">큐시트</h2>
+          <div class="sub-drop" id="subDrop" tabindex="0" role="button" aria-label="큐시트 그림 넣기">
+            <img id="subCueImg" alt="" hidden>
+            <div class="sub-drop-msg" id="subCueMsg">
+              <b>큐시트 그림을 여기에 붙여 넣으세요</b>
+              <span>Ctrl+V · 끌어다 놓기 · 눌러서 파일 고르기</span>
+            </div>
+          </div>
+          <div class="sub-cuebtns">
+            <button class="btn btn-sm" id="subCue" type="button">파일 고르기</button>
+            <button class="btn btn-sm" id="subCuePaste" type="button" title="복사해 둔 큐시트 그림을 붙여 넣습니다">📋 붙여넣기</button>
+            <input type="file" id="subCueFile" accept="image/*" hidden>
+          </div>
+          <span class="hint">큐시트를 읽어 아래 칸(찬양·기도·설교·광고)을 채웁니다. 그림은 이 브라우저 안에서만 읽고 어디로도 보내지 않습니다.</span>
         </div>
       </div>
     </section>
@@ -406,6 +418,27 @@ export function mount(root) {
     }
   });
 
+  const drop = root.querySelector("#subDrop"), cueImg = root.querySelector("#subCueImg"), cueMsg = root.querySelector("#subCueMsg");
+  drop.addEventListener("click", () => cueFile.click());
+  drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cueFile.click(); } });
+  for (const ev of ["dragenter", "dragover"]) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); });
+  for (const ev of ["dragleave", "drop"]) drop.addEventListener(ev, () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const file = [...(e.dataTransfer?.files || [])].find((x) => x.type.startsWith("image/"));
+    if (file) fillFromCue(file); else toast("그림 파일(PNG·JPG)을 놓아 주세요.", "err");
+  });
+  const showCue = (file, msg) => {
+    if (file) {
+      if (cueImg.src) URL.revokeObjectURL(cueImg.src);
+      cueImg.src = URL.createObjectURL(file);
+      cueImg.hidden = false;
+    }
+    drop.classList.toggle("busy", !!msg);
+    cueMsg.hidden = !msg && !cueImg.hidden;
+    if (msg) cueMsg.innerHTML = `<b>${esc(msg)}</b>`;
+  };
+
   let cueBusy = false;
   async function fillFromCue(file) {
     if (!file || cueBusy) return;
@@ -419,7 +452,9 @@ export function mount(root) {
     const out = root.querySelector("#subResult");
     const label = cueBtn.textContent;
     cueBtn.disabled = true;
-    const step = (msg) => { cueBtn.textContent = msg.length > 16 ? "읽는 중…" : msg; out.innerHTML = `<div class="card card-pad sub-result">${esc(msg)}</div>`; };
+    out.innerHTML = "";
+    const step = (msg) => showCue(null, msg);
+    showCue(file, "큐시트를 읽을 준비를 하는 중…");
     try {
       const cue = await readCueSheet(file, step);
       if (!songs.length) songs = await store.list();
@@ -465,6 +500,7 @@ export function mount(root) {
       toast(err.message || "큐시트를 읽지 못했습니다.", "err");
     } finally {
       cueBtn.disabled = false; cueBtn.textContent = label;
+      showCue(null, "");
     }
   }
 
