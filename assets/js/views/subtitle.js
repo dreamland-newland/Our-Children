@@ -41,9 +41,46 @@ function loadForm() {
 const saveForm = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(form)); } catch { /* 꽉 찼으면 넘어갑니다 */ } };
 
 //  찬양 모음 — 저장해 둔 가사. 이 화면에 들어올 때 서버에서 불러옵니다.
+//  서버에 찬양 모음 표가 없으면(12_songs.sql 을 아직 안 돌렸으면) 이 브라우저에만 저장합니다.
+//  나중에 표가 생기면 그때부터는 서버에 저장해 교사진이 함께 씁니다.
+const LOCAL_SONGS = "kkumttang.songs";
 let songs = [];
-let songsError = "";        // 불러오지 못했을 때의 까닭 (12_songs.sql 을 아직 안 돌렸을 때 등)
+let songsLocal = false;     // true = 지금은 이 브라우저에만 저장하는 중
 const songByTitle = (t) => songs.find((x) => x.title === String(t || "").trim());
+const readLocal = () => {
+  try { const l = JSON.parse(localStorage.getItem(LOCAL_SONGS) || "[]"); return Array.isArray(l) ? l : []; }
+  catch { return []; }
+};
+const writeLocal = (list) => localStorage.setItem(LOCAL_SONGS, JSON.stringify(list));
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random()}`);
+const store = {
+  async list() {
+    try { const l = await api.listSongs(); songsLocal = false; return l; }
+    catch { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
+  },
+  async save({ title, lyrics }) {
+    const old = songByTitle(title);
+    if (!songsLocal) return api.saveSong({ id: old?.id, title, lyrics });
+    const list = readLocal();
+    const cur = list.find((x) => x.title === title);
+    if (cur) cur.lyrics = lyrics; else list.push({ id: newId(), title, lyrics });
+    writeLocal(list);
+  },
+  async remove(id) {
+    if (!songsLocal) return api.deleteSong(id);
+    writeLocal(readLocal().filter((x) => x.id !== id));
+  },
+};
+
+/** 메모장으로 만든 txt 는 옛 한글 방식(EUC-KR)일 수 있어서 둘 다 읽어 봅니다. */
+function decodeText(buf) {
+  let text;
+  try { text = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+  catch { text = new TextDecoder("euc-kr").decode(buf); }
+  return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").trim();
+}
+const titleOfFile = (name) => String(name).split(/[\\/]/).pop().replace(/\.txt$/i, "").trim();
+const fileOfTitle = (title) => `${String(title).replace(/[\\/:*?"<>|]/g, " ").trim() || "찬양"}.txt`;
 
 let customFile = null;      // 다른 틀 파일을 골랐을 때 (이 화면을 떠나면 잊습니다)
 
@@ -127,7 +164,13 @@ export function html() {
           </select>씩
         </label>
       </div>
-      <p class="sub-songstat" id="subSongStat"></p>
+      <div class="sub-songbar">
+        <span class="sub-songstat" id="subSongStat"></span>
+        <button class="btn btn-sm" type="button" id="subSongUp" hidden></button>
+        <button class="btn btn-sm" type="button" id="subSongImport" title="제목.txt 파일들 또는 내보낸 zip 을 가져옵니다">가져오기</button>
+        <button class="btn btn-sm" type="button" id="subSongExport" title="저장된 찬양을 제목.txt 로 묶어 내려받습니다">내보내기</button>
+        <input type="file" id="subSongFile" accept=".txt,.zip" multiple hidden>
+      </div>
       <datalist id="subSongs"></datalist>
       <div class="grid grid-2">${SONGS.map(songField).join("")}</div>
     </section>
@@ -187,18 +230,20 @@ export function mount(root) {
   };
   const syncSongs = () => {
     root.querySelector("#subSongs").innerHTML = songs.map((x) => `<option value="${esc(x.title)}">`).join("");
-    const stat = root.querySelector("#subSongStat");
-    stat.classList.toggle("err", !!songsError);
-    stat.textContent = songsError
-      || (songs.length
-        ? `찬양 모음에 ${songs.length}곡이 있습니다. 제목 칸에서 찾아 고르면 가사가 채워집니다.`
-        : "가사를 적고 제목을 붙여 «저장» 해 두면, 다음부터는 제목만 골라 불러올 수 있습니다.");
-    root.querySelectorAll("[data-save]").forEach((b) => { b.disabled = !!songsError; });
+    const where = songsLocal ? " (이 브라우저에만 저장됩니다 — 다른 기기에서는 «내보내기 → 가져오기» 로 옮기세요)" : "";
+    root.querySelector("#subSongStat").textContent = (songs.length
+      ? `찬양 모음에 ${songs.length}곡이 있습니다. 제목 칸에서 찾아 고르면 가사가 채워집니다.`
+      : "가사를 적고 제목을 붙여 «저장» 해 두면, 다음부터는 제목만 골라 불러올 수 있습니다.") + where;
+    root.querySelector("#subSongExport").disabled = !songs.length;
+    // 서버 모음이 켜졌는데 이 브라우저에 따로 모아 둔 곡이 남아 있으면 올릴 수 있게 합니다
+    const left = songsLocal ? [] : readLocal().filter((x) => !songByTitle(x.title));
+    const up = root.querySelector("#subSongUp");
+    up.hidden = !left.length;
+    up.textContent = `이 브라우저의 ${left.length}곡 올리기`;
     sync();
   };
   const reloadSongs = async () => {
-    try { songs = await api.listSongs(); songsError = ""; }
-    catch (err) { songs = []; songsError = err.message || "찬양 모음을 불러오지 못했습니다."; }
+    songs = await store.list();
     if (root.isConnected && root.querySelector("#subSongs")) syncSongs();
   };
   sync();
@@ -237,9 +282,10 @@ export function mount(root) {
       { danger: false, okText: "고쳐 저장" }))) return;
     b.disabled = true;
     try {
-      await api.saveSong({ id: old?.id, title, lyrics });
+      await store.save({ title, lyrics });
       toast(`«${title}» 을(를) 찬양 모음에 저장했습니다.`);
     } catch (err) { toast(err.message, "err"); }
+    b.disabled = false;
     await reloadSongs();
   }));
 
@@ -247,10 +293,56 @@ export function mount(root) {
     const song = songByTitle(f[b.dataset.del + "Title"]);
     if (!song) return;
     if (!(await confirmDialog(`«${song.title}» 을(를) 찬양 모음에서 지울까요? 지금 적혀 있는 가사는 그대로 둡니다.`))) return;
-    try { await api.deleteSong(song.id); toast("찬양 모음에서 지웠습니다."); }
+    try { await store.remove(song.id); toast("찬양 모음에서 지웠습니다."); }
     catch (err) { toast(err.message, "err"); }
     await reloadSongs();
   }));
+
+  // ── 찬양 모음 가져오기 · 내보내기 (제목.txt 파일들 / 그것을 묶은 zip) ──
+  const songFile = root.querySelector("#subSongFile");
+  root.querySelector("#subSongImport").addEventListener("click", () => songFile.click());
+  songFile.addEventListener("change", async () => {
+    const files = [...songFile.files];
+    songFile.value = "";
+    try {
+      const found = [];
+      for (const file of files) {
+        if (/\.zip$/i.test(file.name)) {
+          const zip = await (await loadJSZip()).loadAsync(file);
+          for (const entry of Object.values(zip.files)) {
+            if (entry.dir || !/\.txt$/i.test(entry.name)) continue;
+            found.push({ title: titleOfFile(entry.name), lyrics: decodeText(await entry.async("arraybuffer")) });
+          }
+        } else {
+          found.push({ title: titleOfFile(file.name), lyrics: decodeText(await file.arrayBuffer()) });
+        }
+      }
+      const good = found.filter((x) => x.title && x.lyrics);
+      if (!good.length) { toast("가져올 찬양이 없습니다. «제목.txt» 파일이나 내보낸 zip 을 골라 주세요.", "err"); return; }
+      const dup = good.filter((x) => songByTitle(x.title)).length;
+      if (dup && !(await confirmDialog(`${good.length}곡 가운데 ${dup}곡은 이미 같은 제목이 있습니다. 파일의 가사로 덮어쓸까요?`,
+        { danger: false, okText: "덮어쓰고 가져오기" }))) return;
+      for (const x of good) await store.save(x);
+      toast(`${good.length}곡을 가져왔습니다.`);
+    } catch (err) { console.error(err); toast(err.message || "가져오지 못했습니다.", "err"); }
+    await reloadSongs();
+  });
+  root.querySelector("#subSongExport").addEventListener("click", async () => {
+    try {
+      const zip = new (await loadJSZip())();
+      for (const x of songs) zip.file(fileOfTitle(x.title), x.lyrics);
+      download(await zip.generateAsync({ type: "blob", compression: "DEFLATE" }), "찬양모음.zip");
+    } catch (err) { console.error(err); toast(err.message || "내보내지 못했습니다.", "err"); }
+  });
+  root.querySelector("#subSongUp").addEventListener("click", async () => {
+    const left = readLocal().filter((x) => !songByTitle(x.title));
+    try {
+      for (const x of left) await api.saveSong({ title: x.title, lyrics: x.lyrics });
+      writeLocal([]);
+      toast(`${left.length}곡을 함께 쓰는 찬양 모음에 올렸습니다.`);
+    } catch (err) { toast(err.message, "err"); }
+    await reloadSongs();
+  });
 
   root.querySelectorAll("[data-k]").forEach((el) => {
     const on = () => { f[el.dataset.k] = el.value; saveForm(); sync(); };
@@ -309,11 +401,15 @@ async function make(f) {
 
   const m = /^(\d{2})(\d{2})-(\d{2})-(\d{2})$/.exec(f.date || "");
   const name = `${m ? m[2] + m[3] + m[4] : "자막"}.pptx`;
-  const url = URL.createObjectURL(result.file);
+  download(result.file, name);
+  return { ...result, name };
+}
+
+function download(blob, name) {
+  const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
-  return { ...result, name };
 }
 
 function showResult(el, r) {
