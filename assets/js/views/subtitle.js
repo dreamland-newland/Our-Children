@@ -6,7 +6,7 @@ import { state, isActive, api } from "../data.js";
 import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
 import { readCueSheet, findMedley, pickTitle } from "../cuesheet.js";
-import { buildSubtitle, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
+import { buildSubtitle, listSections, arrange, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
 
 const TEMPLATE_FILE = "./assets/templates/subtitle-template.pptx";
 const SAVE_KEY = "kkumttang.subtitle";
@@ -26,6 +26,8 @@ const blank = () => ({
   song1Title: "", song2Title: "", song3Title: "", closingTitle: "",
   prayerName: "", prayerRole: ROLES[0],
   ads: "", sermonTitle: "", sermonPassage: "",
+  omit: [],                 // 체크를 끈 구역 (빼고 내려받습니다) — 띄어쓰기를 뺀 이름
+  order: [],                // 구역 순서를 바꿨을 때의 순서 (비어 있으면 틀 파일 순서)
 });
 
 //  적던 내용은 이 브라우저에만 남겨 둡니다 (광고는 지난주 것을 고쳐 쓰는 일이 많아서)
@@ -67,6 +69,15 @@ const store = {
     if (cur) cur.lyrics = lyrics; else list.push({ id: newId(), title, lyrics });
     writeLocal(list);
   },
+  /** 찬양 모음 창에서 고칠 때 — 제목도 바꿀 수 있게 id 로 찾습니다 (id 가 없으면 새 곡) */
+  async update({ id, title, lyrics }) {
+    if (!songsLocal) return api.saveSong({ id, title, lyrics });
+    const list = readLocal();
+    if (list.some((x) => x.title === title && x.id !== id)) throw new Error("같은 제목의 찬양이 이미 있습니다.");
+    const cur = id && list.find((x) => x.id === id);
+    if (cur) Object.assign(cur, { title, lyrics }); else list.push({ id: newId(), title, lyrics });
+    writeLocal(list);
+  },
   async remove(id) {
     if (!songsLocal) return api.deleteSong(id);
     writeLocal(readLocal().filter((x) => x.id !== id));
@@ -85,6 +96,30 @@ const fileOfTitle = (title) => `${String(title).replace(/[\\/:*?"<>|]/g, " ").tr
 
 let onCuePaste = null;      // 이 화면에 걸어 둔 «붙여넣기» 듣개 (화면을 다시 그릴 때 갈아 끼웁니다)
 let customFile = null;      // 다른 틀 파일을 골랐을 때 (이 화면을 떠나면 잊습니다)
+
+//  틀 파일 — 기본 틀은 한 번 받아 두고 다시 씁니다
+let baseTemplate = null;
+async function templateData() {
+  if (customFile) return customFile;
+  if (!baseTemplate) {
+    const res = await fetch(TEMPLATE_FILE, { cache: "no-cache" });
+    if (!res.ok) throw new Error("틀 파일을 불러오지 못했습니다.");
+    baseTemplate = await res.arrayBuffer();
+  }
+  return baseTemplate;
+}
+const squashName = (s) => String(s ?? "").replace(/\s+/g, "");
+/** 구역 이름 → 이번 주에 적는 칸. 칸이 비어 있으면 그 구역은 틀에 있던 내용이 그대로 남습니다. */
+function fieldOfSection(name, f) {
+  const n = squashName(name);
+  const song = /^찬양(\d+)$/.exec(n);
+  if (song) return { filled: !!String(f[`song${song[1]}`] || "").trim() };
+  if (n === "결단찬양") return { filled: !!String(f.closing || "").trim() };
+  if (n.includes("위한기도")) return { filled: !!String(f.prayerName || "").trim() };
+  if (n === "광고") return { filled: !!String(f.ads || "").trim() };
+  if (n.startsWith("설교")) return { filled: !!String(f.sermonTitle || f.sermonPassage || "").trim() };
+  return null;              // 매주 같은 구역 (사도신경 · 주기도문 …)
+}
 
 //  찬양은 보통 세 곡이지만 더 부르는 주도 있어서, 곡 수(songCount)만큼 칸을 그립니다.
 const MIN_SONGS = 3, MAX_SONGS = 9;
@@ -149,6 +184,7 @@ export function html() {
     <section class="card card-pad">
       <div class="grid grid-2 sub-top">
         <div class="sub-topleft">
+         <div class="sub-topcol">
           <h2 class="sub-h">예배 날짜 · 틀</h2>
           <div class="field">
             <label for="sub-date">예배 날짜</label>
@@ -165,6 +201,19 @@ export function html() {
             </div>
             <span class="hint">지난주 파일처럼 «구역» 이름이 같은 pptx 면 그 파일을 틀로 쓸 수 있습니다.</span>
           </div>
+         </div>
+         <div class="sub-topcol">
+          <div class="sub-secs-head">
+            <h2 class="sub-h">넣을 구역 · 순서</h2>
+            <span class="sub-secs-btns">
+              <button class="btn btn-sm btn-ghost" type="button" id="subSecAll" hidden>모두 켜기</button>
+              <button class="btn btn-sm btn-ghost" type="button" id="subSecReset" hidden>처음 순서로</button>
+            </span>
+          </div>
+          <ul class="sub-secs" id="subSecs"><li class="hint">틀 파일을 읽는 중…</li></ul>
+          <span class="hint">체크를 끄면 그 구역은 빼고 내려받습니다. <b>⠿</b> 를 끌어 옮기거나 ↑↓ 로 순서를 바꿉니다.
+            <b class="sub-tag">틀 그대로</b> 는 아래 칸이 비어 있어 틀에 있던 내용이 그대로 들어간다는 뜻입니다.</span>
+         </div>
         </div>
         <div class="sub-topright">
           <h2 class="sub-h">큐시트</h2>
@@ -197,6 +246,7 @@ export function html() {
       </div>
       <div class="sub-songbar">
         <span class="sub-songstat" id="subSongStat"></span>
+        <button class="btn btn-sm" type="button" id="subLib" title="저장된 찬양을 목록으로 보고 가사를 고칩니다">📖 찬양 모음 보기</button>
         <button class="btn btn-sm" type="button" id="subSongUp" hidden></button>
         <button class="btn btn-sm" type="button" id="subSongImport" title="제목.txt 파일들 또는 내보낸 zip 을 가져옵니다">가져오기</button>
         <button class="btn btn-sm" type="button" id="subSongExport" title="저장된 찬양을 제목.txt 로 묶어 내려받습니다">내보내기</button>
@@ -263,7 +313,106 @@ export function mount(root, rerender = () => {}) {
       const del = root.querySelector(`[data-del="${key}"]`);
       if (del) del.hidden = !songByTitle(f[key + "Title"]);
     }
+    paintSections();
   };
+
+  // ── 넣을 구역 ──
+  let sections = null;      // [{name, slides}] — 틀 파일에서 읽은 구역
+  const secBox = root.querySelector("#subSecs");
+  const paintSections = () => {
+    if (!sections || !secBox) return;
+    const off = new Set(f.omit || []);
+    const list = ordered();
+    secBox.innerHTML = list.map((s, i) => {
+      const key = squashName(s.name), field = fieldOfSection(s.name, f);
+      return `<li class="sub-sec${off.has(key) ? " off" : ""}" draggable="true" data-key="${esc(key)}">
+        <span class="sub-grip" title="끌어서 옮기기" aria-hidden="true">⠿</span>
+        <label><input type="checkbox" data-sec="${esc(key)}"${off.has(key) ? "" : " checked"}><span class="sub-sec-name">${esc(s.name)}</span></label>
+        <small>${s.slides}장</small>
+        ${field && !field.filled && !off.has(key) ? '<b class="sub-tag">틀 그대로</b>' : ""}
+        <span class="sub-move">
+          <button type="button" class="icon-btn" data-move="-1" title="위로" aria-label="${esc(s.name)} 위로"${i ? "" : " disabled"}>↑</button>
+          <button type="button" class="icon-btn" data-move="1" title="아래로" aria-label="${esc(s.name)} 아래로"${i < list.length - 1 ? "" : " disabled"}>↓</button>
+        </span>
+      </li>`;
+    }).join("") || '<li class="hint">이 파일에는 구역이 없습니다.</li>';
+    root.querySelector("#subSecAll").hidden = !sections.some((s) => off.has(squashName(s.name)));
+    root.querySelector("#subSecReset").hidden = list.every((s, i) => s === sections[i]);
+  };
+  /** 지금 보이는 순서 (틀 파일 순서에 f.order 를 입힌 것) */
+  const ordered = () => arrange(sections, f.order || [], (s) => s.name);
+  const setOrder = (keys) => { f.order = keys; saveForm(); paintSections(); };
+  const keysNow = () => ordered().map((s) => squashName(s.name));
+  /** key 구역을 to 자리로 옮깁니다 */
+  const moveTo = (key, to) => {
+    const keys = keysNow().filter((k) => k !== key);
+    keys.splice(Math.max(0, Math.min(keys.length, to)), 0, key);
+    setOrder(keys);
+  };
+  const loadSections = async () => {
+    secBox.innerHTML = '<li class="hint">틀 파일을 읽는 중…</li>';
+    try {
+      sections = await listSections(await loadJSZip(), await templateData());
+      paintSections();
+    } catch (err) {
+      sections = null;
+      secBox.innerHTML = `<li class="form-error" style="margin:0">구역을 읽지 못했습니다 — ${esc(err.message)}</li>`;
+    }
+  };
+  secBox.addEventListener("change", (e) => {
+    const key = e.target.dataset?.sec;
+    if (!key) return;
+    const off = new Set(f.omit || []);
+    if (e.target.checked) off.delete(key); else off.add(key);
+    f.omit = [...off];
+    saveForm(); paintSections();
+  });
+  root.querySelector("#subSecAll").addEventListener("click", () => { f.omit = []; saveForm(); paintSections(); });
+  root.querySelector("#subSecReset").addEventListener("click", () => setOrder([]));
+  secBox.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-move]");
+    if (!b) return;
+    const key = b.closest("[data-key]").dataset.key;
+    moveTo(key, keysNow().indexOf(key) + +b.dataset.move);
+    secBox.querySelector(`[data-key="${CSS.escape(key)}"] [data-move="${b.dataset.move}"]`)?.focus();
+  });
+  //  끌어서 옮기기 (컴퓨터) — 놓는 줄의 위쪽 절반이면 그 앞, 아래쪽 절반이면 그 뒤로
+  let dragKey = null;
+  const clearMarks = () => secBox.querySelectorAll(".drop-before,.drop-after").forEach((x) => x.classList.remove("drop-before", "drop-after"));
+  const slot = (e) => {
+    const li = e.target.closest?.("li[data-key]");
+    if (!li) return null;
+    const r = li.getBoundingClientRect();
+    return { li, after: e.clientY > r.top + r.height / 2 };
+  };
+  secBox.addEventListener("dragstart", (e) => {
+    const li = e.target.closest?.("li[data-key]");
+    if (!li) return;
+    dragKey = li.dataset.key;
+    li.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragKey);
+  });
+  secBox.addEventListener("dragover", (e) => {
+    if (!dragKey) return;
+    const s = slot(e);
+    if (!s) return;
+    e.preventDefault();
+    clearMarks();
+    s.li.classList.add(s.after ? "drop-after" : "drop-before");
+  });
+  secBox.addEventListener("dragleave", (e) => { if (!secBox.contains(e.relatedTarget)) clearMarks(); });
+  secBox.addEventListener("drop", (e) => {
+    const s = slot(e);
+    clearMarks();
+    if (!dragKey || !s) return;
+    e.preventDefault();
+    const keys = keysNow().filter((k) => k !== dragKey);
+    const at = keys.indexOf(s.li.dataset.key);
+    if (at >= 0) moveTo(dragKey, at + (s.after ? 1 : 0));
+  });
+  secBox.addEventListener("dragend", () => { dragKey = null; clearMarks(); secBox.querySelector(".dragging")?.classList.remove("dragging"); });
+  loadSections();
   const syncSongs = () => {
     root.querySelector("#subSongs").innerHTML = songs.map((x) => `<option value="${esc(x.title)}">`).join("");
     const where = songsLocal ? " (이 브라우저에만 저장됩니다 — 다른 기기에서는 «내보내기 → 가져오기» 로 옮기세요)" : "";
@@ -393,11 +542,37 @@ export function mount(root, rerender = () => {}) {
     root.querySelector("#subUnpick").hidden = !customFile;
   };
   root.querySelector("#subPick").addEventListener("click", () => fileEl.click());
-  fileEl.addEventListener("change", () => { customFile = fileEl.files[0] || null; fileEl.value = ""; showFile(); });
-  root.querySelector("#subUnpick").addEventListener("click", () => { customFile = null; showFile(); });
+  fileEl.addEventListener("change", () => { customFile = fileEl.files[0] || null; fileEl.value = ""; showFile(); loadSections(); });
+  root.querySelector("#subUnpick").addEventListener("click", () => { customFile = null; showFile(); loadSections(); });
+
+  // ── 찬양 모음 보기 · 고치기 ──
+  root.querySelector("#subLib").addEventListener("click", () => openLibrary({
+    reload: reloadSongs,
+    //  고친 곡이 이번 주 칸에 들어 있으면 그 칸도 같이 맞춥니다
+    onSaved(before, after) {
+      if (!before) return;
+      for (const [key] of songList()) {
+        if (String(f[key + "Title"] || "").trim() !== before.title) continue;
+        const sameLyrics = String(f[key] || "").trim() === String(before.lyrics || "").trim();
+        f[key + "Title"] = after.title;
+        if (sameLyrics) f[key] = after.lyrics;
+        const t = root.querySelector(`[data-song="${key}"]`), ta = root.querySelector(`#sub-${key}`);
+        if (t) t.value = f[key + "Title"];
+        if (ta) ta.value = f[key];
+      }
+      saveForm(); sync();
+    },
+    put(key, song) {
+      f[key + "Title"] = song.title; f[key] = song.lyrics;
+      const t = root.querySelector(`[data-song="${key}"]`), ta = root.querySelector(`#sub-${key}`);
+      if (t) t.value = song.title;
+      if (ta) ta.value = song.lyrics;
+      saveForm(); sync();
+    },
+  }));
 
   root.querySelector("#subClear").addEventListener("click", () => {
-    const keep = { date: f.date, perSlide: f.perSlide };
+    const keep = { date: f.date, perSlide: f.perSlide, omit: f.omit || [], order: f.order || [] };
     for (const k of Object.keys(f)) delete f[k];
     Object.assign(f, blank(), keep);
     saveForm();
@@ -575,15 +750,126 @@ export function mount(root, rerender = () => {}) {
   });
 }
 
+// ── 찬양 모음 창 ─────────────────────────────────────────
+//  왼쪽: 찾기 + 곡 목록 / 오른쪽: 고른 곡의 제목·가사 (고쳐서 저장 · 삭제 · 이번 주 칸에 넣기)
+function openLibrary({ reload, onSaved, put }) {
+  let cur = null;           // 고른 곡 (null = 새 곡)
+  let query = "";
+  const body = `
+    <div class="lib">
+      <div class="lib-side">
+        <input type="search" class="lib-q" placeholder="제목·가사로 찾기" aria-label="찬양 찾기">
+        <div class="lib-count"></div>
+        <ul class="lib-list" role="listbox" aria-label="찬양 목록"></ul>
+        <button class="btn btn-sm" type="button" data-new>＋ 새 찬양</button>
+      </div>
+      <div class="lib-main">
+        <input type="text" class="lib-title" placeholder="찬양 제목" aria-label="찬양 제목">
+        <textarea class="lib-lyrics" spellcheck="false" aria-label="가사"
+          placeholder="가사를 적으세요.&#10;빈 줄을 넣으면 거기서 다음 장으로 넘어갑니다."></textarea>
+        <div class="lib-note hint"></div>
+        <div class="lib-foot">
+          <button class="btn btn-sm btn-danger" type="button" data-del>삭제</button>
+          <span class="lib-gap"></span>
+          <select class="lib-to" aria-label="이번 주 칸에 넣기">
+            <option value="">이번 주 칸에 넣기…</option>
+            ${songList().map(([k, label]) => `<option value="${k}">${label} 에 넣기</option>`).join("")}
+          </select>
+          <button class="btn btn-sm btn-primary" type="button" data-save>저장</button>
+        </div>
+      </div>
+    </div>`;
+  modal({
+    title: "찬양 모음", wide: true, body,
+    onMount(box) {
+      box.closest(".modal")?.classList.add("lib-modal");
+      const $ = (s) => box.querySelector(s);
+      const list = $(".lib-list"), title = $(".lib-title"), lyrics = $(".lib-lyrics");
+      const dirty = () => title.value.trim() !== (cur?.title || "") || lyrics.value.trim() !== (cur?.lyrics || "").trim();
+      const hit = (x) => {
+        if (!query) return true;
+        const q = squashName(query).toLowerCase();
+        return squashName(x.title).toLowerCase().includes(q) || squashName(x.lyrics).toLowerCase().includes(q);
+      };
+      const paintList = () => {
+        const shown = songs.filter(hit);
+        $(".lib-count").textContent = query ? `${shown.length}곡 찾음 (모두 ${songs.length}곡)` : `모두 ${songs.length}곡`;
+        list.innerHTML = shown.map((x) => `<li role="option" tabindex="0" data-id="${esc(x.id)}"${cur?.id === x.id ? ' class="on" aria-selected="true"' : ""}>${esc(x.title)}</li>`).join("")
+          || '<li class="lib-empty">찾는 곡이 없습니다.</li>';
+      };
+      const paintNote = () => {
+        const n = splitLyrics(lyrics.value, +loadForm().perSlide || 2).length;
+        $(".lib-note").textContent = (cur ? "" : "새 찬양 — ") + (n ? `한 장에 ${+loadForm().perSlide || 2}줄씩 ${n}장` : "가사가 비어 있습니다.");
+        $("[data-del]").hidden = !cur;
+        $(".lib-to").disabled = !lyrics.value.trim();
+      };
+      const show = (song) => {
+        cur = song;
+        title.value = song?.title || ""; lyrics.value = song?.lyrics || "";
+        lyrics.scrollTop = 0;
+        paintList(); paintNote();
+      };
+      const leave = async () => !dirty()
+        || confirmDialog("고친 내용을 저장하지 않았습니다. 버리고 넘어갈까요?", { danger: false, okText: "버리기" });
+
+      list.addEventListener("click", async (e) => {
+        const li = e.target.closest("li[data-id]");
+        if (!li || li.dataset.id === cur?.id || !(await leave())) return;
+        show(songs.find((x) => String(x.id) === li.dataset.id) || null);
+      });
+      list.addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.closest("li[data-id]")?.click(); });
+      $(".lib-q").addEventListener("input", (e) => { query = e.target.value.trim(); paintList(); });
+      lyrics.addEventListener("input", paintNote);
+      title.addEventListener("input", paintNote);
+      $("[data-new]").addEventListener("click", async () => { if (await leave()) { show(null); title.focus(); } });
+
+      $("[data-save]").addEventListener("click", async (e) => {
+        const t = title.value.trim(), l = lyrics.value.trim();
+        if (!t) { toast("찬양 제목을 적어 주세요.", "err"); title.focus(); return; }
+        if (!l) { toast("가사를 적어 주세요.", "err"); lyrics.focus(); return; }
+        if (cur && !dirty()) { toast("바뀐 것이 없습니다."); return; }
+        const other = songs.find((x) => x.title === t && x.id !== cur?.id);
+        if (other) { toast(`«${t}» 은(는) 이미 있는 제목입니다. 다른 제목을 적어 주세요.`, "err"); return; }
+        e.target.disabled = true;
+        try {
+          const before = cur && { ...cur };
+          await store.update({ id: cur?.id, title: t, lyrics: l });
+          await reload();
+          onSaved(before, { title: t, lyrics: l });
+          show(songs.find((x) => x.title === t) || null);
+          list.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
+          toast(`«${t}» 을(를) 저장했습니다.`);
+        } catch (err) { toast(err.message, "err"); }
+        e.target.disabled = false;
+      });
+      $("[data-del]").addEventListener("click", async () => {
+        if (!cur || !(await confirmDialog(`«${cur.title}» 을(를) 찬양 모음에서 지울까요?`))) return;
+        try {
+          await store.remove(cur.id);
+          await reload();
+          toast("찬양 모음에서 지웠습니다.");
+          show(null);
+        } catch (err) { toast(err.message, "err"); }
+      });
+      $(".lib-to").addEventListener("change", (e) => {
+        const key = e.target.value;
+        e.target.value = "";
+        if (!key || !lyrics.value.trim()) return;
+        put(key, { title: title.value.trim(), lyrics: lyrics.value.trim() });
+        toast(`«${title.value.trim() || "제목 없음"}» 을(를) ${songList().find(([k]) => k === key)?.[1]} 칸에 넣었습니다.`);
+      });
+
+      show(null);
+      $(".lib-q").focus();
+    },
+  });
+}
+
 async function make(f) {
   const JSZip = await loadJSZip();
-  let data = customFile;
-  if (!data) {
-    const res = await fetch(TEMPLATE_FILE, { cache: "no-cache" });
-    if (!res.ok) throw new Error("틀 파일을 불러오지 못했습니다.");
-    data = await res.arrayBuffer();
-  }
+  const data = await templateData();
   const result = await buildSubtitle(JSZip, data, {
+    omit: f.omit || [], order: f.order || [],
     songs: praiseKeys().map((k) => f[k]), closing: f.closing, perSlide: +f.perSlide || 2,
     prayer: { name: f.prayerName, role: f.prayerRole },
     ads: f.ads,
@@ -610,7 +896,8 @@ function showResult(el, r) {
       <b>${esc(r.name)}</b> — 모두 ${r.total}장
       ${r.done.length
         ? `<div class="sub-done">바꾼 곳: ${r.done.map((d) => `${esc(d.name)}${d.slides > 1 ? ` ${d.slides}장` : ""}`).join(" · ")}</div>`
-        : `<div class="sub-done">적은 내용이 없어 틀 파일 그대로 내려받았습니다.</div>`}
+        : `<div class="sub-done">적은 내용이 없어 내용은 틀 파일 그대로입니다.</div>`}
+      ${r.omitted?.length ? `<div class="sub-done">뺀 구역: ${r.omitted.map(esc).join(" · ")}</div>` : ""}
       ${r.skipped.map((s) => `<div class="form-error" style="margin:8px 0 0">
         <b>${esc(s.name)}</b> 은(는) 바꾸지 못했습니다 — ${esc(s.why)}</div>`).join("")}
       <div class="sub-done">파워포인트에서 열어 줄이 넘치는 곳이 없는지 한 번 넘겨 보세요.</div>

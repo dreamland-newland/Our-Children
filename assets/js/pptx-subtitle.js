@@ -390,18 +390,22 @@ async function fillSermon(deck, section, { title, passage }) {
  * 비워 둔 칸은 틀 파일에 있던 내용이 그대로 남습니다.
  * @param JSZip   JSZip 생성자
  * @param data    틀 파일 (ArrayBuffer · Blob · Buffer)
- * @param input   { songs:[가사,가사,가사], closing, perSlide, prayer:{name,role}, ads, sermon:{title,passage} }
- * @returns {{ file, done: [{name, slides}], skipped: [{name, why}] }}
+ * @param input   { songs:[가사,가사,가사], closing, perSlide, prayer:{name,role}, ads, sermon:{title,passage},
+ *                  omit:[구역 이름…] — 이 구역들은 통째로 빼고 만듭니다,
+ *                  order:[구역 이름…] — 이 순서로 구역을 늘어놓습니다 }
+ * @returns {{ file, done: [{name, slides}], skipped: [{name, why}], omitted: [구역 이름] }}
  */
 export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) {
   const deck = await Deck.open(JSZip, data);
   if (!deck.sections.length) throw new Error("이 파일에는 구역이 없습니다. 파워포인트에서 «구역 추가» 로 나눠 둔 파일이어야 합니다.");
 
+  const omit = new Set((input.omit || []).map(norm));
   const done = [], skipped = [];
   const run = async (label, names, hasInput, fn) => {
     if (!hasInput) return;
     const section = deck.section(...names);
     if (!section) { skipped.push({ name: label, why: `«${names[0]}» 구역이 틀 파일에 없습니다.` }); return; }
+    if (omit.has(norm(section.name))) return;              // 뺄 구역은 채우지 않습니다
     try {
       const n = await fn(section);
       done.push({ name: label, slides: n });
@@ -421,7 +425,7 @@ export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) 
   for (let i = 0; i < Math.max(3, list.length); i++) {
     const n = i + 1, label = `찬양 ${n}`;
     const section = deck.sections.find((x) => norm(x.name) === `찬양${n}`);
-    if (section) { lastSong = section; await lyric(label, [`찬양${n}`], list[i]); continue; }
+    if (section) { lastSong = section; if (!omit.has(norm(section.name))) await lyric(label, [`찬양${n}`], list[i]); continue; }
     const slides = splitLyrics(list[i], per);
     if (!slides.length) continue;
     if (!lastSong) { skipped.push({ name: label, why: `«찬양${n}» 구역이 틀 파일에 없습니다.` }); continue; }
@@ -446,7 +450,47 @@ export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) 
 
   await lyric("결단 찬양", ["결단찬양"], input.closing);
 
-  return { file: await deck.save(type), done, skipped, total: deck.slides.length };
+  //  체크를 끈 구역은 장까지 통째로 뺍니다
+  const omitted = [];
+  for (const sec of [...deck.sections]) {
+    if (!omit.has(norm(sec.name))) continue;
+    for (const s of deck.slidesOf(sec)) await deck.remove(s);
+    deck.sections.splice(deck.sections.indexOf(sec), 1);
+    omitted.push(sec.name);
+  }
+  if (!deck.slides.length) throw new Error("모든 구역을 빼면 남는 장이 없습니다. 구역을 하나 이상 남겨 주세요.");
+
+  //  구역 순서 바꾸기 — 구역 목록과 장 순서를 함께 맞춥니다 (둘이 어긋나면 파워포인트가 파일을 고치려 듭니다)
+  if (input.order?.length) {
+    const arranged = arrange(deck.sections, input.order, (s) => s.name);
+    const inSection = new Set(arranged.flatMap((s) => s.ids));
+    deck.slides = [...deck.slides.filter((s) => !inSection.has(s.id)), ...arranged.flatMap((s) => deck.slidesOf(s))];
+    deck.sections = arranged;
+  }
+
+  return { file: await deck.save(type), done, skipped, omitted, total: deck.slides.length };
+}
+
+/**
+ * items 를 order(이름 목록) 순서로 늘어놓습니다.
+ * order 에 없는 것(예: 새로 만든 «찬양 4»)은 바로 앞 구역에 붙어 함께 움직이고, 맨 앞에 있던 것은 맨 앞에 남습니다.
+ */
+export function arrange(items, order, nameOf = (x) => x) {
+  const rank = new Map((order || []).map((n, i) => [norm(n), i]));
+  let cur = { r: -1, items: [] };
+  const groups = [cur];
+  for (const it of items) {
+    const r = rank.get(norm(nameOf(it)));
+    if (r == null) cur.items.push(it);
+    else groups.push(cur = { r, items: [it] });
+  }
+  return groups.sort((a, b) => a.r - b.r).flatMap((g) => g.items);
+}
+
+/** 틀 파일에 어떤 구역이 있는지 — [{ name, slides }] (파일 순서대로) */
+export async function listSections(JSZip, data) {
+  const deck = await Deck.open(JSZip, data);
+  return deck.sections.map((s) => ({ name: s.name, slides: deck.slidesOf(s).length }));
 }
 
 // 틀 파일을 다듬는 도구에서 쓰려고 열어 둡니다
