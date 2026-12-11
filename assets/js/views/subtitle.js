@@ -6,7 +6,7 @@ import { state, isActive, api } from "../data.js";
 import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
 import { readCueSheet, findMedley, pickTitle } from "../cuesheet.js";
-import { buildSubtitle, listSections, arrange, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
+import { PPTX_MIME, buildSubtitle, listSections, arrange, splitLyrics, splitAds, textEm, LYRIC_LINE_EM } from "../pptx-subtitle.js";
 
 const TEMPLATE_FILE = "./assets/templates/subtitle-template.pptx";
 const SAVE_KEY = "kkumttang.subtitle";
@@ -737,9 +737,13 @@ export function mount(root, rerender = () => {}) {
   const btn = root.querySelector("#subMake");
   btn.addEventListener("click", async () => {
     const label = btn.textContent;
+    //  저장 위치는 «누르자마자» 물어야 합니다 (파일을 다 만든 뒤에 물으면 브라우저가 창을 막습니다)
+    let target;
+    try { target = await pickSaveTarget(fileName(f)); }
+    catch (err) { if (err?.name === "AbortError") return; target = null; }   // 취소 → 아무것도 안 함
     btn.disabled = true; btn.textContent = "만드는 중…";
     try {
-      const result = await make(f);
+      const result = await make(f, target);
       showResult(root.querySelector("#subResult"), result);
     } catch (err) {
       console.error(err);
@@ -865,7 +869,25 @@ function openLibrary({ reload, onSaved, put }) {
   });
 }
 
-async function make(f) {
+/** 261213.pptx — 예배 날짜로 지은 파일 이름 */
+function fileName(f) {
+  const m = /^(\d{2})(\d{2})-(\d{2})-(\d{2})$/.exec(f.date || "");
+  return `${m ? m[2] + m[3] + m[4] : "자막"}.pptx`;
+}
+
+/**
+ * 저장 위치를 고르는 창 (컴퓨터의 크롬·엣지). 마지막에 고른 폴더는 브라우저가 기억해 둡니다.
+ * 이 창이 없는 브라우저(아이폰·사파리·파이어폭스)에서는 null → 늘 받던 다운로드 폴더로 받습니다.
+ */
+async function pickSaveTarget(name) {
+  if (typeof window.showSaveFilePicker !== "function") return null;
+  return window.showSaveFilePicker({
+    id: "kkumttang-subtitle", suggestedName: name,
+    types: [{ description: "파워포인트 파일", accept: { [PPTX_MIME]: [".pptx"] } }],
+  });
+}
+
+async function make(f, target = null) {
   const JSZip = await loadJSZip();
   const data = await templateData();
   const result = await buildSubtitle(JSZip, data, {
@@ -876,8 +898,13 @@ async function make(f) {
     sermon: { title: f.sermonTitle, passage: f.sermonPassage },
   });
 
-  const m = /^(\d{2})(\d{2})-(\d{2})-(\d{2})$/.exec(f.date || "");
-  const name = `${m ? m[2] + m[3] + m[4] : "자막"}.pptx`;
+  if (target) {
+    const w = await target.createWritable();
+    await w.write(result.file);
+    await w.close();
+    return { ...result, name: target.name, saved: true };
+  }
+  const name = fileName(f);
   download(result.file, name);
   return { ...result, name };
 }
@@ -890,7 +917,7 @@ function download(blob, name) {
 }
 
 function showResult(el, r) {
-  toast(`${r.name} 을 내려받았습니다.`);
+  toast(r.saved ? `${r.name} 을 고른 곳에 저장했습니다.` : `${r.name} 을 내려받았습니다.`);
   el.innerHTML = `
     <div class="card card-pad sub-result">
       <b>${esc(r.name)}</b> — 모두 ${r.total}장
