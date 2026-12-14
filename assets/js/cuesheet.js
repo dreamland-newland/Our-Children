@@ -47,7 +47,8 @@ export function parseCueSheet(lines) {
   };
 
   //  ★ 기도 순서는 반드시 «예배를 위한 기도» 줄에서만 가져옵니다 (맨 위 «기도» 줄이 아닙니다)
-  const prayer = row((t) => t.includes("위한기도"));
+  //  이름표 글자가 조금 틀리게 읽혀도(«배를 위ㅎ» 등) 찾도록 조각으로도 봅니다 — 맨 위 «기도» 하나만으로는 걸리지 않습니다
+  const prayer = row((t) => /위한기?도?|배를위|예배를/.test(t) && !t.includes("총괄"));
   const praise = row((t) => t.includes("경배"));
   //  맨 위 «기도» 줄 (찬양은 이 줄과 «예배를 위한 기도» 줄 사이에 있습니다)
   const opening = prayer && [...lines].reverse().find((l) => cy(l) < prayer.line.y0 - H && l.cells.some((c) => squash(c) === "기도"));
@@ -281,8 +282,10 @@ export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
       onStep("찬양·기도·설교 칸을 다시 읽는 중…");
       const songBox = cue.at.songs && { top: cue.at.songs.top + H * 0.1, bottom: cue.at.songs.bottom - H * 0.1 };
       if (songBox) {
+        //  다시 읽은 쪽을 먼저 쓰되, 거기서 빠진 곡은 처음 읽은 것으로 메웁니다
         const again = songsOf(await read(songBox, "6"));
-        if (again.filter(Boolean).length >= cue.songs.filter(Boolean).length) cue.songs = again;
+        const n = Math.max(again.length, cue.songs.length);
+        cue.songs = Array.from({ length: n }, (_, i) => again[i] || cue.songs[i] || "");
       }
       //  결단 찬양 — 영어 제목일 때를 위해 영어를 섞은 읽기도 하나 받아 둡니다
       const one2 = async (y) => ((await read(y && { ...pad(y), left: left + Math.round(H * 1.1) }, "7"))[0] || "").replace(/^[|ㅣ\s]+/, "");

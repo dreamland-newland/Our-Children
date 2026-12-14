@@ -697,9 +697,12 @@ export function mount(root, rerender = () => {}) {
       praiseKeys().forEach((k, i) => putSong(k, `찬양 ${i + 1}`, asked[i], alts[i]));
       putSong("closing", "결단 찬양", cue.closing, cue.closingAlt);
       if (cue.prayer) {
-        put("prayerName", cue.prayer.name);
+        //  글자 하나를 잘못 읽은 이름(«최시워»)은 교적부에 있는 이름(«최시원»)으로 바로잡습니다
+        const fixed = nearName(cue.prayer.name);
+        put("prayerName", fixed);
         if (ROLES.includes(cue.prayer.role)) put("prayerRole", cue.prayer.role);
-        notes.push({ text: `예배를 위한 기도: ${cue.prayer.name} ${cue.prayer.role}`.trim() });
+        notes.push({ text: `예배를 위한 기도: ${fixed} ${cue.prayer.role}`.trim()
+          + (fixed !== cue.prayer.name ? ` (큐시트에서 «${cue.prayer.name}» 로 읽힌 것을 교적부 이름으로 고쳤습니다)` : "") });
       } else notes.push({ bad: true, text: "예배를 위한 기도: 이름을 찾지 못했습니다." });
       put("sermonTitle", cue.sermon); put("sermonPassage", cue.passage);
       notes.push(cue.sermon || cue.passage
@@ -867,6 +870,17 @@ function openLibrary({ reload, onSaved, put }) {
       $(".lib-q").focus();
     },
   });
+}
+
+/**
+ * 교적부(선생님·학생)에 같은 이름이 없으면, 글자 수가 같고 한 글자만 다른 이름을 찾아 줍니다.
+ * 그런 이름이 딱 하나일 때만 바꿉니다 (둘 이상이면 어느 쪽인지 모르니 읽은 그대로 둡니다).
+ */
+function nearName(name) {
+  const all = [...new Set([...state.teachers, ...state.students].map((p) => String(p?.name || "").trim()).filter(Boolean))];
+  if (!name || all.includes(name)) return name;
+  const near = all.filter((n) => n.length === name.length && [...n].filter((ch, i) => ch !== name[i]).length === 1);
+  return near.length === 1 ? near[0] : name;
 }
 
 /** 261213.pptx — 예배 날짜로 지은 파일 이름 */
