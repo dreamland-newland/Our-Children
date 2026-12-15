@@ -1,5 +1,8 @@
 // ── 교사 / 간사 연락처 ─────────────────────────────────────
-import { state, api, isLoggedIn, isAdmin, teacherPhotoOf, roleLabels, roleOptionRank } from "../data.js";
+import {
+  state, api, isLoggedIn, isAdmin, teacherPhotoOf, roleLabels, roleOptionRank,
+  photoOf, gradeOf, statusOf, graduatingStudents, studentOfTeacher, schoolYear,
+} from "../data.js";
 import {
   esc, dash, telLink, fmtBirth, modal, toast, confirmDialog, avatar, byName, cropImage, blobToDataURL,
   detailModal, ageOf,
@@ -120,6 +123,9 @@ export function showTeacher(t, after) {
 
   const badges = [{ text: t.role || "교사진", kind: t.role === "간사" ? "" : "blue" }];
   badges.push(t.user_id ? { text: "가입", kind: "good" } : { text: "미가입" });
+  //  청소년부 출신이면 학생 때 기록으로 바로 갈 수 있게 (로그인한 교사진에게만)
+  const stu = canEdit ? studentOfTeacher(t) : null;
+  if (stu) badges.push({ text: "청소년부 출신", kind: "blue" });
 
   const birth = t.birth
     ? `${esc(fmtBirth(t.birth, false))}${ageOf(t.birth) ? ` <span class="dim">만 ${ageOf(t.birth)}세</span>` : ""}`
@@ -142,6 +148,9 @@ export function showTeacher(t, after) {
           { k: "계정",   v: t.user_id
               ? '가입 <span class="dim">이 자리에 계정이 연결돼 있습니다</span>'
               : '미가입 <span class="dim">아직 회원가입 전입니다</span>' },
+          ...(stu ? [{ k: "학생 기록", chev: true, act: "stu",
+              v: `${esc(gradeOf(stu) === "졸업" ? "청소년부 졸업" : `${schoolYear()}학년도 ${gradeOf(stu) || ""}`)}
+                  <span class="dim">출석·셀 기록 보기</span>` }] : []),
         ],
       },
       { label: "비고", note: canEdit ? (t.note ? esc(t.note) : "") : lock },
@@ -153,6 +162,11 @@ export function showTeacher(t, after) {
       : `<button class="btn" data-close>닫기</button>`,
     onMount(box, close) {
       box.querySelector("[data-edit]")?.addEventListener("click", () => { close(); editTeacher(t, after); });
+      box.querySelector('[data-act="stu"]')?.addEventListener("click", async () => {
+        close();
+        const { showStudent } = await import("./students.js");
+        showStudent(stu, after);
+      });
     },
   });
 }
@@ -688,14 +702,52 @@ async function paneSignup(pane) {
   });
 }
 
+/** 등록 창 맨 위 — 고3(갓 졸업한 아이 포함) 중에서 불러오기 */
+function fromStudentHtml(stu, open) {
+  if (stu) {
+    const has = !!photoOf(stu.id);
+    return `
+      <div class="fs-on">
+        ${avatar(stu.name, photoOf(stu.id), 44)}
+        <div class="fs-who">
+          <b>${esc(stu.name)}</b>
+          <span>${esc(gradeOf(stu) === "졸업" ? "청소년부 졸업" : `${schoolYear()}학년도 ${gradeOf(stu) || ""}`)}
+            · 학생 기록에서 불러왔어요</span>
+          ${has ? `<label class="chk fs-photo"><input type="checkbox" id="fsPhoto" checked>
+            <span>학생 사진도 옮기기</span></label>` : ""}
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost" id="fsClear" title="불러온 것 풀기">✕</button>
+      </div>`;
+  }
+  const list = graduatingStudents();
+  return `
+    <button type="button" class="btn btn-sm fs-btn" id="fsOpen" aria-expanded="${open}">
+      🎓 고3 중에서 불러오기 <span class="dim">${list.length}명</span></button>
+    ${open ? (list.length ? `
+      <div class="fs-list">
+        ${list.map((x) => `
+          <button type="button" class="fs-item" data-stu="${x.id}">
+            ${avatar(x.name, photoOf(x.id), 32)}
+            <b>${esc(x.name)}</b>
+            <span class="badge${gradeOf(x) === "고3" ? "" : " warn"}">${esc(gradeOf(x) === "고3" ? "고3" : "졸업")}</span>
+          </button>`).join("")}
+      </div>
+      <div class="hint" style="margin-top:6px">고르면 이름·생년월일·휴대폰·사진을 채워 드려요.
+        학생 명단에는 2월까지 고3으로 그대로 있다가 3월에 저절로 졸업합니다.</div>`
+      : `<div class="hint" style="margin-top:6px">불러올 고3이 없습니다 — 모두 이미 교사진이거나 고3이 없어요.</div>`) : ""}`;
+}
+
 export function editTeacher(t, after, opts = {}) {
   const isNew = !t?.id;
   t = t || {};
+  let stu = isNew ? (opts.fromStudent || null) : null;   // 청소년부에서 올라오는 아이
   const form = document.createElement("form");
   form.id = "tForm";
   let pendingPhoto = null;      // 저장을 눌러야 실제로 올라갑니다
   let removePhoto = false;
+  if (stu) t = { name: stu.name, role: "간사", phone: stu.phone, birth: stu.birth };
   form.innerHTML = `
+    ${isNew ? `<div class="from-stu" id="fromStu">${fromStudentHtml(stu, false)}</div>` : ""}
     ${isNew ? "" : `
     <div class="photo-edit" style="margin-bottom:18px">
       <label class="photo-drop" title="사진 바꾸기" id="photoBox">
@@ -742,7 +794,7 @@ export function editTeacher(t, after, opts = {}) {
       이미 계정이 연결된 분입니다. 이름·휴대폰번호를 바꿔도 기존 로그인에는 영향이 없습니다.</div>` : ""}`;
 
   modal({
-    title: opts.title || (isNew ? "교사·간사 등록" : `${t.name} 편집`), narrow: true, body: form,
+    title: opts.title || (stu ? "간사로 올리기" : isNew ? "교사·간사 등록" : `${t.name} 편집`), narrow: true, body: form,
     footer: `${!isNew && !t.user_id ? '<button class="btn btn-danger" data-del>삭제</button><div style="flex:1"></div>' : ""}
              <button class="btn" data-close>취소</button>
              <button class="btn btn-primary" form="tForm" type="submit">저장</button>`,
@@ -752,6 +804,26 @@ export function editTeacher(t, after, opts = {}) {
         try { await api.deleteTeacher(t.id); await api.refresh(); close(); after?.(); toast("삭제했습니다."); }
         catch (e) { toast(e.message, "err"); }
       });
+
+      // ── 고3 중에서 불러오기 ──
+      const fsBox = box.querySelector("#fromStu");
+      const setField = (name, v) => { const el = form.elements[name]; if (el) el.value = v ?? ""; };
+      const drawFs = (open = false) => {
+        if (!fsBox) return;
+        fsBox.innerHTML = fromStudentHtml(stu, open);
+        fsBox.querySelector("#fsOpen")?.addEventListener("click", () => drawFs(!open));
+        fsBox.querySelectorAll("[data-stu]").forEach((b) => b.addEventListener("click", () => {
+          stu = state.students.find((x) => x.id === b.dataset.stu) || null;
+          if (stu) {
+            setField("name", stu.name); setField("phone", stu.phone);
+            setField("birth", stu.birth ? String(stu.birth).slice(0, 10) : "");
+            setField("role", "간사");
+          }
+          drawFs(false);
+        }));
+        fsBox.querySelector("#fsClear")?.addEventListener("click", () => { stu = null; drawFs(false); });
+      };
+      drawFs(false);
 
       const fileEl = box.querySelector("#photoFile");
       const boxEl = box.querySelector("#photoBox");
@@ -806,13 +878,22 @@ export function editTeacher(t, after, opts = {}) {
         for (const k of Object.keys(row)) if (row[k] === "") row[k] = null;
         if (!isNew) { row.id = t.id; row.seq = t.seq; }
         else row.seq = Math.max(0, ...state.teachers.map((x) => x.seq || 0)) + 1;
+        //  학생 사진을 옮길지 — 창을 닫기 전에 읽어 둡니다
+        const movePhoto = !!(stu && photoOf(stu.id) && box.querySelector("#fsPhoto")?.checked);
         try {
           const saved = await api.saveTeacher(row);
           if (pendingPhoto) await api.uploadTeacherPhoto(saved?.id || t.id, pendingPhoto);
           else if (removePhoto) await api.removeTeacherPhoto(t.id);
+          let photoNote = "";
+          if (movePhoto && saved?.id) {
+            //  사진을 못 옮겨도 등록은 된 것이니, 따로 알려만 드립니다
+            try { await api.copyPhotoToTeacher(stu.id, saved.id); }
+            catch (e) { console.error(e); photoNote = " 사진은 옮기지 못했어요 — 편집에서 올려 주세요."; }
+          }
           await api.refresh();
           close(); after?.();
-          toast(isNew ? "등록했습니다." : "저장했습니다.");
+          toast(stu ? `${row.name} — 간사로 올렸습니다.${photoNote}`
+                    : isNew ? "등록했습니다." : "저장했습니다.", photoNote ? "err" : "");
         } catch (err) { toast(err.message, "err"); }
       });
     },

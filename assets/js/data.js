@@ -1441,6 +1441,7 @@ export const api = {
   uploadPhoto: (id, blob) => adapter.uploadPhoto(id, blob),
   /** 다시 자르기용 원본 {blob, crop} — 예전 사진이라 없으면 null */
   photoOriginal: (kind, id) => adapter.photoOriginal(kind, id).catch(() => null),
+  copyPhotoToTeacher,
   removePhoto: (id) => adapter.removePhoto(id),
   saveStudent: (r) => adapter.save("students", r),
   saveStudents: (rows) => adapter.saveMany("students", rows),
@@ -1506,6 +1507,46 @@ async function loadRecentAttendance(force = false) {
     present: rows.filter((r) => r.present && r.student_id).map((r) => r.student_id),
   };
   return state.attendRecent;
+}
+
+// ── 학생 → 교사진 (고3 이 간사로 올라올 때) ──────────────────
+//  표를 따로 잇지 않고 «같은 사람인지» 를 이름 + (생년월일 또는 휴대폰 뒷자리) 로 알아봅니다.
+//  간사로 올릴 때 생년월일·휴대폰을 그대로 옮기므로, 나중에 한쪽을 고치지 않는 한 늘 이어집니다.
+//  학생 기록은 그대로 둡니다 — 2월까지는 고3, 3월이 되면 나이로 저절로 «졸업» 이 됩니다.
+const samePerson = (s, t) => {
+  if (!s || !t || nameKey(s.name) !== nameKey(t.name)) return false;
+  if (s.birth && t.birth && String(s.birth).slice(0, 10) === String(t.birth).slice(0, 10)) return true;
+  const a = phoneKey(s.phone), b = phoneKey(t.phone);
+  return a.length === 8 && a === b;
+};
+/** 이 학생이 지금 교사진 명단에 있으면 그 사람 */
+export const teacherOfStudent = (s) => state.teachers.find((t) => samePerson(s, t)) || null;
+/** 이 교사·간사가 청소년부 출신이면 그 학생 기록 */
+export const studentOfTeacher = (t) => state.students.find((s) => samePerson(s, t)) || null;
+/** 간사로 올릴 만한 아이 — 고3, 그리고 졸업한 지 2년 안 된 아이 (전출·이미 교사진인 아이는 빼고) */
+export function graduatingStudents() {
+  const sy = schoolYear();
+  return state.students
+    .filter((s) => s.status !== "전출" && !teacherOfStudent(s))
+    .filter((s) => {
+      if (gradeOf(s) === "고3") return true;
+      const by = birthYearOf(s);
+      return statusOf(s) === "졸업" && by && sy - by <= 20;
+    })
+    .sort((a, b) => (gradeOf(a) === "고3" ? 0 : 1) - (gradeOf(b) === "고3" ? 0 : 1)
+                    || String(a.name).localeCompare(String(b.name), "ko"));
+}
+/** 학생 사진(다시 자르기용 원본까지)을 교사·간사 사진으로 옮겨 담습니다. 사진이 없으면 false */
+async function copyPhotoToTeacher(studentId, teacherId) {
+  const url = photoOf(studentId);
+  if (!url) return false;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("학생 사진을 불러오지 못했습니다.");
+  const blob = new Blob([await res.blob()], { type: "image/jpeg" });
+  const o = await api.photoOriginal("student", studentId);
+  if (o?.blob) { blob.original = o.blob; blob.crop = o.crop; }
+  await adapter.uploadTeacherPhoto(teacherId, blob);
+  return true;
 }
 
 // ── 파생 데이터 ──────────────────────────────────────────

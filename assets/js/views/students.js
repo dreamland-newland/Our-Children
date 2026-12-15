@@ -1,7 +1,7 @@
 // ── 주소록 (교적 명단) ─────────────────────────────────────
 import {
   state, api, isLoggedIn, isMasked, photoOf, cellIdOf, cellNameOf, versionCells, currentVersion,
-  gradeOf, statusOf, isAutoGrade, autoGrade, schoolYear, gradeWithYear,
+  gradeOf, statusOf, isAutoGrade, autoGrade, schoolYear, gradeWithYear, teacherOfStudent,
 } from "../data.js";
 import {
   esc, dash, telLink, fmtBirth, modal, toast, confirmDialog, byName,
@@ -358,6 +358,11 @@ export function showStudent(s, after) {
   if (showSkyBadge() && s.is_promoted) badges.push({ text: "하늘아이", kind: "blue" });
   badges.push({ text: statusOf(s), kind: statusOf(s) === "재적" ? "" : "warn" });
   if (cellNameOf(s.id)) badges.push({ text: cellNameOf(s.id) });
+  //  고3 · 졸업생 — 간사로 올라왔는지, 올릴 수 있는지
+  const asTeacher = admin ? teacherOfStudent(s) : null;
+  const canPromote = admin && !asTeacher && s.status !== "전출"
+    && (gradeOf(s) === "고3" || statusOf(s) === "졸업");
+  if (asTeacher) badges.push({ text: `${asTeacher.role || "교사진"}로 섬기는 중`, kind: "good" });
 
   // 연락 단추 — 번호가 없어도 자리는 지키고 회색으로 둡니다
   const contacts = masked ? [] : [
@@ -380,6 +385,11 @@ export function showStudent(s, after) {
         v: cellNameOf(s.id)
           ? `${esc(cellNameOf(s.id))} <span class="dim">${esc(currentVersion()?.label || "")}</span>`
           : '<span class="badge">미배정</span>' },
+      ...(asTeacher ? [{ k: "교사진", chev: true, act: "tch",
+          v: `${esc(asTeacher.role || "")} <span class="dim">교사·간사 명단에서 보기</span>` }] : []),
+      ...(canPromote ? [{ k: "교사진", chev: true, act: "promote",
+          v: `<b class="promote-go">🎓 간사로 올리기</b>
+              <span class="dim">학생 명단엔 2월까지 그대로</span>` }] : []),
     ],
   }];
 
@@ -412,6 +422,17 @@ export function showStudent(s, after) {
     onMount(box, close) {
       box.querySelector("[data-edit]")?.addEventListener("click", () => { close(); editStudent(s, after); });
       box.querySelector('[data-act="move"]')?.addEventListener("click", () => { close(); moveStudent(s, after); });
+      //  간사로 올리기 — 교사·간사 등록 창이 이 아이 정보로 채워져서 열립니다
+      box.querySelector('[data-act="promote"]')?.addEventListener("click", async () => {
+        close();
+        const { editTeacher } = await import("./teachers.js");
+        editTeacher(null, after, { fromStudent: s });
+      });
+      box.querySelector('[data-act="tch"]')?.addEventListener("click", async () => {
+        close();
+        const { showTeacher } = await import("./teachers.js");
+        showTeacher(asTeacher, after);
+      });
       box.querySelector("[data-del]")?.addEventListener("click", async () => {
         if (!(await confirmDialog(`${s.name} 학생의 교적을 삭제할까요? 되돌릴 수 없습니다.`))) return;
         try { await api.deleteStudent(s.id); await api.refresh(); close(); after?.(); toast("삭제했습니다."); }

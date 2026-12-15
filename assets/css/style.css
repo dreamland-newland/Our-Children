@@ -2476,3 +2476,29 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
   .lib-list { max-height: 30vh; }
   .lib-lyrics { min-height: 220px; }
 }
+
+/* ── 교사·간사 등록: 고3 중에서 불러오기 ─────────────────────── */
+.from-stu { margin-bottom: 16px; }
+.fs-btn { width: 100%; justify-content: center; }
+.fs-btn .dim { font-weight: 400; }
+.fs-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px;
+  margin-top: 8px; max-height: 260px; overflow: auto; padding: 2px;
+}
+.fs-item {
+  display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); cursor: pointer;
+  font: inherit; color: inherit; text-align: left;
+}
+.fs-item:hover { border-color: var(--series-1); background: color-mix(in srgb, var(--series-1) 6%, var(--surface)); }
+.fs-item b { flex: 1; font-size: 13.5px; font-weight: 620; }
+.fs-on {
+  display: flex; align-items: center; gap: 12px; padding: 11px 12px; border-radius: 12px;
+  background: color-mix(in srgb, var(--series-1) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--series-1) 26%, var(--border));
+}
+.fs-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fs-who b { font-size: 14.5px; }
+.fs-who > span { font-size: 12px; color: var(--text-muted); }
+.fs-photo { margin-top: 4px; padding: 0; border: 0; background: none; font-size: 12.5px; }
+.promote-go { color: var(--series-1); font-weight: 650; }
