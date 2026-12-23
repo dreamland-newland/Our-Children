@@ -839,7 +839,7 @@ export function mount(root, rerender = () => {}) {
 
 // ── 악보 그림 ──────────────────────────────────────────
 /** 올릴 악보 그림 — 작으면 그대로, 크면(4MB 넘게) 긴 쪽 2800px 의 JPEG 로 줄입니다 (투명한 곳은 흰색) */
-async function sheetBlob(file) {
+export async function sheetBlob(file) {
   if (file.size <= 4 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(file.type)) return file;
   const url = URL.createObjectURL(file);
   try {
