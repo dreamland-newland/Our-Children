@@ -2485,6 +2485,7 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
   background: rgba(0,0,0,.6); color: #fff; font-size: 11px; cursor: pointer; line-height: 22px; padding: 0; }
 .lib-sh-x { right: 3px; }
 .lib-sh-dl { right: 29px; }
+.lib-sh-dl:last-child { right: 3px; }   /* 로그인 전에는 ✕ 가 없어서 */
 .lib-sh-head [hidden] { display: none; }
 .sheet-view { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center;
   gap: 10px; padding: 16px 16px 48px; background: rgba(8, 8, 8, .94); animation: pvIn .18s ease both; }

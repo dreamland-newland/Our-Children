@@ -56,14 +56,15 @@ const readLocal = () => {
 };
 const writeLocal = (list) => localStorage.setItem(LOCAL_SONGS, JSON.stringify(list));
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random()}`);
+//  로그인하지 않은 사람도 함께 쓰는 찬양 모음·악보를 볼 수 있지만(14_songs_public.sql), 고치는 것은 교사진만
+const mustLogin = () => { if (!isLoggedIn() && !songsLocal) throw new Error("찬양 모음을 저장·고치·지우려면 로그인해 주세요."); };
 const store = {
   async list() {
-    //  로그인하지 않았으면 교사진이 함께 쓰는 모음은 못 보므로, 이 브라우저에만 모읍니다
-    if (!isLoggedIn()) { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
     try { const l = await api.listSongs(); songsLocal = false; return l; }
     catch { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
   },
   async save({ title, lyrics }) {
+    mustLogin();
     const old = songByTitle(title);
     if (!songsLocal) return api.saveSong({ id: old?.id, title, lyrics });
     const list = readLocal();
@@ -73,6 +74,7 @@ const store = {
   },
   /** 찬양 모음 창에서 고칠 때 — 제목도 바꿀 수 있게 id 로 찾습니다 (id 가 없으면 새 곡) */
   async update({ id, title, lyrics }) {
+    mustLogin();
     if (!songsLocal) return api.saveSong({ id, title, lyrics });
     const list = readLocal();
     if (list.some((x) => x.title === title && x.id !== id)) throw new Error("같은 제목의 찬양이 이미 있습니다.");
@@ -81,6 +83,7 @@ const store = {
     writeLocal(list);
   },
   async remove(id) {
+    mustLogin();
     if (!songsLocal) return api.deleteSong(id);
     writeLocal(readLocal().filter((x) => x.id !== id));
   },
@@ -417,14 +420,14 @@ export function mount(root, rerender = () => {}) {
   loadSections();
   const syncSongs = () => {
     root.querySelector("#subSongs").innerHTML = songs.map((x) => `<option value="${esc(x.title)}">`).join("");
-    const where = songsLocal && !isLoggedIn() ? " (로그인하지 않아 이 브라우저에만 저장됩니다 — 교사진이 함께 쓰는 찬양 모음은 로그인하면 보입니다)"
+    const where = !isLoggedIn() && !songsLocal ? " (보기만 됩니다 — 저장·고치기는 로그인해 주세요)"
       : songsLocal ? " (이 브라우저에만 저장됩니다 — 다른 기기에서는 «내보내기 → 가져오기» 로 옮기세요)" : "";
     root.querySelector("#subSongStat").textContent = (songs.length
       ? `찬양 모음에 ${songs.length}곡이 있습니다. 제목 칸에서 찾아 고르면 가사가 채워집니다.`
       : "가사를 적고 제목을 붙여 «저장» 해 두면, 다음부터는 제목만 골라 불러올 수 있습니다.") + where;
     root.querySelector("#subSongExport").disabled = !songs.length;
     // 서버 모음이 켜졌는데 이 브라우저에 따로 모아 둔 곡이 남아 있으면 올릴 수 있게 합니다
-    const left = songsLocal ? [] : readLocal().filter((x) => !songByTitle(x.title));
+    const left = songsLocal || !isLoggedIn() ? [] : readLocal().filter((x) => !songByTitle(x.title));
     const up = root.querySelector("#subSongUp");
     up.hidden = !left.length;
     up.textContent = `이 브라우저의 ${left.length}곡 올리기`;
@@ -896,20 +899,22 @@ function openLibrary({ reload, onSaved, put }) {
       // ── 악보 (한 곡에 그림 여러 장) ──
       const shRow = $(".lib-sh-row"), shMsg = $(".lib-sh-msg"), shAdd = $("[data-sheet-add]");
       let sheets = [], shTurn = 0, busy = false;
-      const shOk = () => !!cur?.id && !songsLocal;
+      const shSee = () => !!cur?.id && !songsLocal;          // 볼 수 있나 (누구나)
+      const shOk = () => shSee() && isLoggedIn();             // 넣고 지울 수 있나 (교사진만)
       const paintSheets = () => {
         shAdd.disabled = $("[data-sheet-paste]").disabled = !shOk() || busy;
+        shAdd.hidden = $("[data-sheet-paste]").hidden = !isLoggedIn();
         $("[data-sheet-all]").hidden = sheets.length < 2;
-        shMsg.textContent = !isLoggedIn() ? "— 로그인하면 악보를 넣고 볼 수 있습니다."
-          : songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
-          : !cur ? "— 먼저 곡을 저장하면 넣을 수 있습니다."
+        shMsg.textContent = songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
+          : !cur ? (isLoggedIn() ? "— 먼저 곡을 저장하면 넣을 수 있습니다." : "— 곡을 고르면 악보가 보입니다.")
+          : !isLoggedIn() ? (sheets.length ? `${sheets.length}장 · 누르면 크게 봅니다` : "— 아직 없습니다.")
           : busy ? "— 올리는 중…"
           : sheets.length ? `${sheets.length}장 · 누르면 크게 봅니다` : "— 아직 없습니다. 그림을 넣거나 끌어다 놓거나 Ctrl+V 로 붙여 넣으세요.";
         shRow.innerHTML = sheets.map((x, i) => `
           <div class="lib-sh" data-i="${i}">
             <img src="${esc(x.url)}" alt="악보 ${i + 1}" loading="lazy">
             <button type="button" class="lib-sh-b lib-sh-dl" data-sheet-dl="${i}" aria-label="악보 ${i + 1} 내려받기" title="이 악보 내려받기">⬇</button>
-            <button type="button" class="lib-sh-b lib-sh-x" data-sheet-del="${i}" aria-label="악보 ${i + 1} 지우기" title="이 악보 지우기">✕</button>
+            ${isLoggedIn() ? `<button type="button" class="lib-sh-b lib-sh-x" data-sheet-del="${i}" aria-label="악보 ${i + 1} 지우기" title="이 악보 지우기">✕</button>` : ""}
           </div>`).join("");
         shRow.hidden = !sheets.length;
       };
@@ -917,7 +922,7 @@ function openLibrary({ reload, onSaved, put }) {
         const turn = ++shTurn;
         sheets = [];
         paintSheets();
-        if (!shOk()) return;
+        if (!shSee()) return;
         try {
           const l = await api.listSheets(cur.id);
           if (turn === shTurn) { sheets = l; paintSheets(); }
@@ -979,7 +984,7 @@ function openLibrary({ reload, onSaved, put }) {
         const files = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file" && it.type.startsWith("image/")).map((it) => it.getAsFile());
         if (!files.length) return;
         e.preventDefault(); e.stopPropagation();
-        if (!shOk()) { toast(!isLoggedIn() ? "악보는 로그인하면 넣을 수 있습니다." : songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
+        if (!shOk()) { toast(!isLoggedIn() ? "악보를 넣으려면 로그인해 주세요." : songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
         addSheets(files);
       };
       document.addEventListener("paste", onPaste, true);
