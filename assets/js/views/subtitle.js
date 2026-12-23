@@ -775,6 +775,20 @@ async function sheetBlob(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
+/** 악보 한 장 내려받기 — «제목 악보 1.jpg» (서명 링크는 다른 주소라 그냥 a[download] 로는 이름이 안 붙어서 받아서 저장합니다) */
+async function saveSheet(x, title, i, total) {
+  if (!x) return;
+  const res = await fetch(x.url);
+  if (!res.ok) throw new Error("악보를 내려받지 못했습니다.");
+  const blob = await res.blob();
+  const ext = (/\.(\w+)(?:\?|$)/.exec(x.path) || [])[1] || "jpg";
+  const name = `${String(title || "악보").replace(/[\\/:*?"<>|]/g, " ").trim() || "악보"}${total > 1 ? ` 악보 ${i + 1}` : " 악보"}.${ext}`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
 /** 악보 크게 보기 — ← → 로 넘기고, ✕ · Esc · 바깥을 누르면 닫힙니다 */
 function sheetViewer(list, at, title) {
   if (!list.length) return;
@@ -785,7 +799,7 @@ function sheetViewer(list, at, title) {
     <button class="sv-nav sv-prev" type="button" aria-label="앞 장">‹</button>
     <img alt="">
     <button class="sv-nav sv-next" type="button" aria-label="다음 장">›</button>
-    <div class="sv-cap"><b></b> <span></span> <a target="_blank" rel="noopener">새 창에서 열기</a></div>`;
+    <div class="sv-cap"><b></b> <span></span> <button type="button" class="sv-dl">⬇ 내려받기</button> <a target="_blank" rel="noopener">새 창에서 열기</a></div>`;
   const img = el.querySelector("img");
   const go = (i) => {
     at = (i + list.length) % list.length;
@@ -802,7 +816,8 @@ function sheetViewer(list, at, title) {
     else if (e.key === "ArrowRight") go(at + 1);
   };
   el.addEventListener("click", (e) => {
-    if (e.target.closest(".sv-prev")) go(at - 1);
+    if (e.target.closest(".sv-dl")) saveSheet(list[at], title, at, list.length).catch((err) => toast(err.message, "err"));
+    else if (e.target.closest(".sv-prev")) go(at - 1);
     else if (e.target.closest(".sv-next")) go(at + 1);
     else if (!e.target.closest("img, a")) off();
   });
@@ -833,6 +848,7 @@ function openLibrary({ reload, onSaved, put }) {
           <div class="lib-sh-head">
             <b>악보</b><span class="lib-sh-msg hint"></span>
             <span class="lib-gap"></span>
+            <button class="btn btn-sm" type="button" data-sheet-all hidden title="이 곡의 악보를 모두 내려받습니다">⬇ 모두 받기</button>
             <button class="btn btn-sm" type="button" data-sheet-paste title="복사해 둔 그림을 악보로 넣습니다 (Ctrl+V 도 됩니다)">📋 붙여넣기</button>
             <button class="btn btn-sm" type="button" data-sheet-add>＋ 악보 넣기</button>
             <input type="file" accept="image/*" multiple hidden data-sheet-file>
@@ -880,6 +896,7 @@ function openLibrary({ reload, onSaved, put }) {
       const shOk = () => !!cur?.id && !songsLocal;
       const paintSheets = () => {
         shAdd.disabled = $("[data-sheet-paste]").disabled = !shOk() || busy;
+        $("[data-sheet-all]").hidden = sheets.length < 2;
         shMsg.textContent = songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
           : !cur ? "— 먼저 곡을 저장하면 넣을 수 있습니다."
           : busy ? "— 올리는 중…"
@@ -887,7 +904,8 @@ function openLibrary({ reload, onSaved, put }) {
         shRow.innerHTML = sheets.map((x, i) => `
           <div class="lib-sh" data-i="${i}">
             <img src="${esc(x.url)}" alt="악보 ${i + 1}" loading="lazy">
-            <button type="button" class="lib-sh-x" data-sheet-del="${i}" aria-label="악보 ${i + 1} 지우기" title="이 악보 지우기">✕</button>
+            <button type="button" class="lib-sh-b lib-sh-dl" data-sheet-dl="${i}" aria-label="악보 ${i + 1} 내려받기" title="이 악보 내려받기">⬇</button>
+            <button type="button" class="lib-sh-b lib-sh-x" data-sheet-del="${i}" aria-label="악보 ${i + 1} 지우기" title="이 악보 지우기">✕</button>
           </div>`).join("");
         shRow.hidden = !sheets.length;
       };
@@ -917,7 +935,19 @@ function openLibrary({ reload, onSaved, put }) {
       };
       shAdd.addEventListener("click", () => $("[data-sheet-file]").click());
       $("[data-sheet-file]").addEventListener("change", (e) => { addSheets(e.target.files); e.target.value = ""; });
+      $("[data-sheet-all]").addEventListener("click", async (e) => {
+        e.target.disabled = true;
+        try { for (let i = 0; i < sheets.length; i++) await saveSheet(sheets[i], cur?.title, i, sheets.length); }
+        catch (err) { toast(err.message, "err"); }
+        e.target.disabled = false;
+      });
       shRow.addEventListener("click", async (e) => {
+        const dl = e.target.closest("[data-sheet-dl]");
+        if (dl) {
+          try { await saveSheet(sheets[+dl.dataset.sheetDl], cur?.title, +dl.dataset.sheetDl, sheets.length); }
+          catch (err) { toast(err.message, "err"); }
+          return;
+        }
         const del = e.target.closest("[data-sheet-del]");
         if (del) {
           const x = sheets[+del.dataset.sheetDel];

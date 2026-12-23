@@ -2475,13 +2475,17 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .lib-sheets.drop { border-color: var(--series-1); background: var(--series-1-soft); }
 .lib-sh-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .lib-sh-msg { font-size: 12px; }
-.lib-sh-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+/* 여러 장이면 옆으로 넘치지 않고 아랫줄로 내려갑니다 (많으면 칸 안에서 위아래로 굴립니다) */
+.lib-sh-row { display: flex; flex-wrap: wrap; gap: 8px; max-height: 214px; overflow-y: auto; padding: 2px 2px 2px 0; }
 .lib-sh-row[hidden] { display: none; }
 .lib-sh { position: relative; flex: none; cursor: zoom-in; }
 .lib-sh img { display: block; height: 96px; width: auto; max-width: 160px; object-fit: cover; object-position: top;
   border-radius: 6px; border: 1px solid var(--border); background: #fff; }
-.lib-sh-x { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%;
+.lib-sh-b { position: absolute; top: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%;
   background: rgba(0,0,0,.6); color: #fff; font-size: 11px; cursor: pointer; line-height: 22px; padding: 0; }
+.lib-sh-x { right: 3px; }
+.lib-sh-dl { right: 29px; }
+.lib-sh-head [hidden] { display: none; }
 .sheet-view { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center;
   gap: 10px; padding: 16px 16px 48px; background: rgba(8, 8, 8, .94); animation: pvIn .18s ease both; }
 .sheet-view img { max-width: min(92vw, 1100px); max-height: calc(100vh - 80px); width: auto; height: auto;
@@ -2492,6 +2496,8 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sv-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 14px; }
 .sv-cap span { color: rgba(255,255,255,.65); margin: 0 8px; }
 .sv-cap a { color: rgba(255,255,255,.8); font-size: 12.5px; }
+.sv-dl { border: 0; border-radius: 6px; padding: 4px 10px; margin-right: 8px; cursor: pointer;
+  background: rgba(255,255,255,.18); color: #fff; font-size: 12.5px; }
 @media (max-width: 640px) {
   .lib { grid-template-columns: 100%; min-height: 0; }
   .lib-list { max-height: 30vh; }
