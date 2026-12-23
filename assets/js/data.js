@@ -167,6 +167,9 @@ export const PHOTO_BUCKET = "student-photos";
 export const teacherPhotoUrls = new Map();
 export const teacherPhotoOf = (teacherId) => teacherPhotoUrls.get(teacherId) || null;
 export const TEACHER_PHOTO_BUCKET = "teacher-photos";
+/** 찬양 모음의 악보 그림 — «곡 id/올린시각.jpg» (13_song_sheets.sql) */
+export const SHEET_BUCKET = "song-sheets";
+const sheetExt = (blob) => ({ "image/png": "png", "image/webp": "webp" })[blob?.type] || "jpg";
 /** 프라이버시 모드에서 비로그인 방문자에게 학생 민감정보를 가리는 중인가 */
 export const isMasked = () => PUBLIC_SCOPE === "basic" && !isLoggedIn();
 export const isLoggedIn = () => !!state.profile;
@@ -441,6 +444,29 @@ const supabaseAdapter = {
   },
   async deleteSong(id) {
     const { error } = await sb.from("songs").delete().eq("id", id);
+    if (error) throw new Error(translate(error.message));
+    //  그 곡의 악보도 치웁니다 (악보 기능을 안 켰으면 조용히 넘어갑니다)
+    try { const l = await this.listSheets(id); if (l.length) await sb.storage.from(SHEET_BUCKET).remove(l.map((x) => x.path)); }
+    catch { /* 넘어갑니다 */ }
+  },
+  /** 한 곡의 악보 — 올린 순서대로 [{ path, url }] */
+  async listSheets(songId) {
+    const { data, error } = await sb.storage.from(SHEET_BUCKET)
+      .list(String(songId), { limit: 200, sortBy: { column: "name", order: "asc" } });
+    if (error) throw new Error(translate(error.message));
+    const paths = (data || []).filter((f) => f.id && !f.name.startsWith(".")).map((f) => `${songId}/${f.name}`);
+    if (!paths.length) return [];
+    const r = await sb.storage.from(SHEET_BUCKET).createSignedUrls(paths, 60 * 60);
+    if (r.error) throw new Error(translate(r.error.message));
+    return paths.map((path, i) => ({ path, url: r.data[i]?.signedUrl || "" })).filter((x) => x.url);
+  },
+  async addSheet(songId, blob) {
+    const path = `${songId}/${Date.now()}${Math.random().toString(36).slice(2, 6)}.${sheetExt(blob)}`;
+    const { error } = await sb.storage.from(SHEET_BUCKET).upload(path, blob, { contentType: blob.type || "image/jpeg" });
+    if (error) throw new Error(translate(error.message));
+  },
+  async removeSheet(path) {
+    const { error } = await sb.storage.from(SHEET_BUCKET).remove([path]);
     if (error) throw new Error(translate(error.message));
   },
 
@@ -759,6 +785,12 @@ function translate(msg = "") {
       || m.includes("schema cache")))
     return "찬양 모음이 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 " +
            "supabase/12_songs.sql 을 한 번 실행해 주세요.";
+  // 13_song_sheets.sql 을 아직 실행하지 않은 경우 (악보 저장소가 없음)
+  if (m.includes("bucket not found"))
+    return "악보 넣기가 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 " +
+           "supabase/13_song_sheets.sql 을 한 번 실행해 주세요.";
+  if (m.includes("exceeded the maximum allowed size") || m.includes("payload too large"))
+    return "그림이 너무 큽니다 (10MB 까지).";
   if (m.includes("songs_title_uniq")) return "같은 제목의 찬양이 이미 있습니다.";
   if (m.includes("teachers_role_check"))
     return "예전 설정이 남아 있어 새 직함을 쓸 수 없습니다. " +
@@ -995,6 +1027,20 @@ const demoAdapter = {
   },
   async deleteSong(id) {
     demo.songs = (demo.songs || []).filter((x) => x.id !== id);
+    if (demo.sheets) delete demo.sheets[id];
+    this.persist();
+  },
+  async listSheets(songId) {
+    return ((demo.sheets || {})[songId] || []).map((x) => ({ ...x }));
+  },
+  async addSheet(songId, blob) {
+    const { blobToDataURL } = await import("./ui.js");
+    demo.sheets ||= {};
+    (demo.sheets[songId] ||= []).push({ path: `${songId}/${Date.now()}.${sheetExt(blob)}`, url: await blobToDataURL(blob) });
+    this.persist();
+  },
+  async removeSheet(path) {
+    for (const k of Object.keys(demo.sheets || {})) demo.sheets[k] = demo.sheets[k].filter((x) => x.path !== path);
     this.persist();
   },
 
@@ -1437,6 +1483,9 @@ export const api = {
   listSongs: () => adapter.listSongs(),
   saveSong: (o) => adapter.saveSong(o),
   deleteSong: (id) => adapter.deleteSong(id),
+  listSheets: (id) => adapter.listSheets(id),
+  addSheet: (id, blob) => adapter.addSheet(id, blob),
+  removeSheet: (path) => adapter.removeSheet(path),
 
   uploadPhoto: (id, blob) => adapter.uploadPhoto(id, blob),
   /** 다시 자르기용 원본 {blob, crop} — 예전 사진이라 없으면 null */

@@ -757,6 +757,59 @@ export function mount(root, rerender = () => {}) {
   });
 }
 
+// ── 악보 그림 ──────────────────────────────────────────
+/** 올릴 악보 그림 — 작으면 그대로, 크면(4MB 넘게) 긴 쪽 2800px 의 JPEG 로 줄입니다 (투명한 곳은 흰색) */
+async function sheetBlob(file) {
+  if (file.size <= 4 * 1024 * 1024 && /^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("그림을 열지 못했습니다.")); i.src = url; });
+    const k = Math.min(1, 2800 / Math.max(img.width, img.height));
+    const cv = document.createElement("canvas");
+    cv.width = Math.max(1, Math.round(img.width * k)); cv.height = Math.max(1, Math.round(img.height * k));
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+    g.drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise((res, rej) => cv.toBlob((b) => b ? res(b) : rej(new Error("그림을 줄이지 못했습니다.")), "image/jpeg", 0.9));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/** 악보 크게 보기 — ← → 로 넘기고, ✕ · Esc · 바깥을 누르면 닫힙니다 */
+function sheetViewer(list, at, title) {
+  if (!list.length) return;
+  const el = document.createElement("div");
+  el.className = "sheet-view";
+  el.innerHTML = `
+    <button class="pv-x" type="button" aria-label="닫기">✕</button>
+    <button class="sv-nav sv-prev" type="button" aria-label="앞 장">‹</button>
+    <img alt="">
+    <button class="sv-nav sv-next" type="button" aria-label="다음 장">›</button>
+    <div class="sv-cap"><b></b> <span></span> <a target="_blank" rel="noopener">새 창에서 열기</a></div>`;
+  const img = el.querySelector("img");
+  const go = (i) => {
+    at = (i + list.length) % list.length;
+    img.src = list[at].url; img.alt = `${title} 악보 ${at + 1}`;
+    el.querySelector(".sv-cap b").textContent = title;
+    el.querySelector(".sv-cap span").textContent = list.length > 1 ? `${at + 1} / ${list.length}` : "";
+    el.querySelector(".sv-cap a").href = list[at].url;
+    el.querySelectorAll(".sv-nav").forEach((b) => { b.hidden = list.length < 2; });
+  };
+  const off = () => { el.remove(); document.removeEventListener("keydown", onKey, true); };
+  const onKey = (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); off(); }
+    else if (e.key === "ArrowLeft") go(at - 1);
+    else if (e.key === "ArrowRight") go(at + 1);
+  };
+  el.addEventListener("click", (e) => {
+    if (e.target.closest(".sv-prev")) go(at - 1);
+    else if (e.target.closest(".sv-next")) go(at + 1);
+    else if (!e.target.closest("img, a")) off();
+  });
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(el);
+  go(at);
+}
+
 // ── 찬양 모음 창 ─────────────────────────────────────────
 //  왼쪽: 찾기 + 곡 목록 / 오른쪽: 고른 곡의 제목·가사 (고쳐서 저장 · 삭제 · 이번 주 칸에 넣기)
 function openLibrary({ reload, onSaved, put }) {
@@ -775,6 +828,15 @@ function openLibrary({ reload, onSaved, put }) {
         <textarea class="lib-lyrics" spellcheck="false" aria-label="가사"
           placeholder="가사를 적으세요.&#10;빈 줄을 넣으면 거기서 다음 장으로 넘어갑니다."></textarea>
         <div class="lib-note hint"></div>
+        <div class="lib-sheets">
+          <div class="lib-sh-head">
+            <b>악보</b><span class="lib-sh-msg hint"></span>
+            <span class="lib-gap"></span>
+            <button class="btn btn-sm" type="button" data-sheet-add>＋ 악보 넣기</button>
+            <input type="file" accept="image/*" multiple hidden data-sheet-file>
+          </div>
+          <div class="lib-sh-row"></div>
+        </div>
         <div class="lib-foot">
           <button class="btn btn-sm btn-danger" type="button" data-del>삭제</button>
           <span class="lib-gap"></span>
@@ -810,11 +872,85 @@ function openLibrary({ reload, onSaved, put }) {
         $("[data-del]").hidden = !cur;
         $(".lib-to").disabled = !lyrics.value.trim();
       };
+      // ── 악보 (한 곡에 그림 여러 장) ──
+      const shRow = $(".lib-sh-row"), shMsg = $(".lib-sh-msg"), shAdd = $("[data-sheet-add]");
+      let sheets = [], shTurn = 0, busy = false;
+      const shOk = () => !!cur?.id && !songsLocal;
+      const paintSheets = () => {
+        shAdd.disabled = !shOk() || busy;
+        shMsg.textContent = songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
+          : !cur ? "— 먼저 곡을 저장하면 넣을 수 있습니다."
+          : busy ? "— 올리는 중…"
+          : sheets.length ? `${sheets.length}장 · 누르면 크게 봅니다` : "— 아직 없습니다. 그림을 넣거나 끌어다 놓거나 Ctrl+V 로 붙여 넣으세요.";
+        shRow.innerHTML = sheets.map((x, i) => `
+          <div class="lib-sh" data-i="${i}">
+            <img src="${esc(x.url)}" alt="악보 ${i + 1}" loading="lazy">
+            <button type="button" class="lib-sh-x" data-sheet-del="${i}" aria-label="악보 ${i + 1} 지우기" title="이 악보 지우기">✕</button>
+          </div>`).join("");
+        shRow.hidden = !sheets.length;
+      };
+      const loadSheets = async () => {
+        const turn = ++shTurn;
+        sheets = [];
+        paintSheets();
+        if (!shOk()) return;
+        try {
+          const l = await api.listSheets(cur.id);
+          if (turn === shTurn) { sheets = l; paintSheets(); }
+        } catch (err) { if (turn === shTurn) shMsg.textContent = "— " + err.message; }
+      };
+      const addSheets = async (files) => {
+        files = [...files].filter((f) => /^image\//.test(f.type));
+        if (!files.length) { toast("그림 파일만 넣을 수 있습니다.", "err"); return; }
+        if (!shOk() || busy) return;
+        const id = cur.id;
+        busy = true; paintSheets();
+        let n = 0;
+        try {
+          for (const f of files) { await api.addSheet(id, await sheetBlob(f)); n++; }
+          toast(`악보 ${n}장을 넣었습니다.`);
+        } catch (err) { toast(err.message, "err"); }
+        busy = false;
+        if (cur?.id === id) await loadSheets(); else paintSheets();
+      };
+      shAdd.addEventListener("click", () => $("[data-sheet-file]").click());
+      $("[data-sheet-file]").addEventListener("change", (e) => { addSheets(e.target.files); e.target.value = ""; });
+      shRow.addEventListener("click", async (e) => {
+        const del = e.target.closest("[data-sheet-del]");
+        if (del) {
+          const x = sheets[+del.dataset.sheetDel];
+          if (!x || !(await confirmDialog("이 악보를 지울까요?"))) return;
+          try { await api.removeSheet(x.path); toast("악보를 지웠습니다."); await loadSheets(); }
+          catch (err) { toast(err.message, "err"); }
+          return;
+        }
+        const card = e.target.closest(".lib-sh");
+        if (card) sheetViewer(sheets, +card.dataset.i, cur?.title || "");
+      });
+      const sheetsBox = $(".lib-sheets");
+      sheetsBox.addEventListener("dragover", (e) => { if (shOk()) { e.preventDefault(); sheetsBox.classList.add("drop"); } });
+      sheetsBox.addEventListener("dragleave", () => sheetsBox.classList.remove("drop"));
+      sheetsBox.addEventListener("drop", (e) => {
+        sheetsBox.classList.remove("drop");
+        if (!shOk()) return;
+        e.preventDefault();
+        addSheets(e.dataTransfer?.files || []);
+      });
+      //  이 창이 열려 있는 동안 붙여 넣은 그림은 악보로 넣습니다 (큐시트 읽기로 가지 않게 막습니다)
+      box.addEventListener("paste", (e) => {
+        const files = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file" && it.type.startsWith("image/")).map((it) => it.getAsFile());
+        if (!files.length) return;
+        e.preventDefault(); e.stopPropagation();
+        if (!shOk()) { toast(songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
+        addSheets(files);
+      });
+
       const show = (song) => {
         cur = song;
         title.value = song?.title || ""; lyrics.value = song?.lyrics || "";
         lyrics.scrollTop = 0;
         paintList(); paintNote();
+        loadSheets();
       };
       const leave = async () => !dirty()
         || confirmDialog("고친 내용을 저장하지 않았습니다. 버리고 넘어갈까요?", { danger: false, okText: "버리기" });

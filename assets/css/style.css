@@ -2465,12 +2465,33 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .lib-list li.lib-empty { cursor: default; color: var(--text-muted); background: none; }
 .lib-main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lib-title { font-weight: 600; }
-.lib-lyrics { flex: 1; min-height: 300px; line-height: 1.55; resize: vertical; }
+.lib-lyrics { flex: 1; min-height: 240px; line-height: 1.55; resize: vertical; }
 .lib-note { font-size: 12px; color: var(--text-muted); }
 .lib-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lib-foot [hidden] { display: none; }
 .lib-gap { flex: 1; }
 .lib-to { width: auto; padding: 5px 8px; font-size: 13px; }
+.lib-sheets { border: 1px dashed var(--border-strong); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.lib-sheets.drop { border-color: var(--series-1); background: var(--series-1-soft); }
+.lib-sh-head { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.lib-sh-msg { font-size: 12px; }
+.lib-sh-row { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.lib-sh-row[hidden] { display: none; }
+.lib-sh { position: relative; flex: none; cursor: zoom-in; }
+.lib-sh img { display: block; height: 96px; width: auto; max-width: 160px; object-fit: cover; object-position: top;
+  border-radius: 6px; border: 1px solid var(--border); background: #fff; }
+.lib-sh-x { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border: 0; border-radius: 50%;
+  background: rgba(0,0,0,.6); color: #fff; font-size: 11px; cursor: pointer; line-height: 22px; padding: 0; }
+.sheet-view { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center;
+  gap: 10px; padding: 16px 16px 48px; background: rgba(8, 8, 8, .94); animation: pvIn .18s ease both; }
+.sheet-view img { max-width: min(92vw, 1100px); max-height: calc(100vh - 80px); width: auto; height: auto;
+  object-fit: contain; background: #fff; border-radius: 6px; }
+.sv-nav { flex: none; width: 44px; height: 64px; border: 0; border-radius: 10px; cursor: pointer;
+  background: rgba(255,255,255,.14); color: #fff; font-size: 30px; line-height: 1; }
+.sv-nav[hidden] { visibility: hidden; display: block; }
+.sv-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 14px; }
+.sv-cap span { color: rgba(255,255,255,.65); margin: 0 8px; }
+.sv-cap a { color: rgba(255,255,255,.8); font-size: 12.5px; }
 @media (max-width: 640px) {
   .lib { grid-template-columns: 100%; min-height: 0; }
   .lib-list { max-height: 30vh; }
