@@ -2,7 +2,7 @@
 //   매주 바뀌는 것(찬양 1·2·3, 기도 순서, 광고, 설교, 결단 찬양)만 적으면
 //   틀 파일에 끼워 넣어 .pptx 로 내려받습니다. 서버로는 아무것도 보내지 않습니다.
 //   실제로 파일을 고치는 일은 ../pptx-subtitle.js 가 합니다.
-import { state, isActive, isLoggedIn, api } from "../data.js";
+import { state, isActive, isLoggedIn, api, birthdayList } from "../data.js";
 import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
 import { readCueSheet, findMedley, pickTitle } from "../cuesheet.js";
@@ -152,6 +152,51 @@ function adsNote(text) {
   return `${slides.length}장 · 광고 ${slides.flat().filter((l) => l.head).length}개`;
 }
 
+// ── 생일자 광고 ────────────────────────────────────────
+//  ◆ 🎂 7월 생일자 생일을 축하합니다! 🎉
+//     이은호 (11), 여주은 (15), … 정희주 간사 (9), 최시원 간사 (14)
+//  학생을 먼저 생일 순으로, 그다음 교사진(간사·선생님 등)을 생일 순으로.
+const BDAY_HEAD = /^\s*◆?\s*(?:\S{1,4}\s+)?\d{1,2}\s*월\s*생일자/;   // 앞에 🎂 같은 이모티콘이 있어도
+const STAFF_CALL = { 교사: "선생님", 사모: "사모님", 담임목사: "목사님" };
+function birthdayBlock(month) {
+  const all = birthdayList().filter((b) => b.month === month);
+  const byDay = (a, b) => a.day - b.day || a.name.localeCompare(b.name, "ko");
+  const kids = all.filter((b) => b.kind === "학생").sort(byDay);
+  const staff = all.filter((b) => b.kind !== "학생").sort(byDay);
+  const items = [
+    ...kids.map((b) => `${b.name} (${b.day})`),
+    ...staff.map((b) => `${b.name}${b.kind ? " " + (STAFF_CALL[b.kind] || b.kind) : ""} (${b.day})`),
+  ];
+  if (!items.length) return null;
+  //  한 줄에 들어갈 만큼씩 끊어서 줄마다 들여 씁니다 (내용 글씨로 한 줄에 30자 남짓)
+  const lines = [];
+  let line = "";
+  items.forEach((it, i) => {
+    const piece = it + (i < items.length - 1 ? "," : "");
+    const next = line ? `${line} ${piece}` : piece;
+    if (line && textEm(next) > 29) { lines.push(line); line = piece; } else line = next;
+  });
+  if (line) lines.push(line);
+  return { count: items.length, text: [`◆ 🎂 ${month}월 생일자 생일을 축하합니다! 🎉`, ...lines.map((l) => `   ${l}`)].join("\n") };
+}
+/** 광고 글에서 예전에 넣은 생일자 묶음(과 그 앞의 ---)을 빼고, 맨 끝에 새로 붙입니다 */
+function withBirthdays(ads, block) {
+  const out = [];
+  let skip = false;
+  for (const line of String(ads || "").split("\n")) {
+    if (BDAY_HEAD.test(line)) {
+      skip = true;
+      while (out.length && /^\s*(-{3,})?\s*$/.test(out[out.length - 1])) out.pop();   // 앞의 빈 줄 · ---
+      continue;
+    }
+    if (skip && /^\s+\S/.test(line)) continue;          // 들여 쓴 이름 줄
+    skip = false;
+    out.push(line);
+  }
+  while (out.length && !out[out.length - 1].trim()) out.pop();
+  return (out.length ? out.join("\n") + "\n---\n" : "") + block;
+}
+
 export function html() {
   const f = loadForm();
   const names = [...new Set([
@@ -294,7 +339,10 @@ export function html() {
       <div class="field">
         <textarea id="sub-ads" data-k="ads" rows="12" spellcheck="false" aria-label="광고"
           placeholder="1. 광고 제목&#10;자세한 내용&#10;자세한 내용&#10;2. 다음 광고 제목">${esc(f.ads)}</textarea>
-        <span class="hint" data-note="ads">${adsNote(f.ads)}</span>
+        <div class="sub-ads-bar">
+          <span class="hint" data-note="ads">${adsNote(f.ads)}</span>
+          <button class="btn btn-sm" type="button" id="subBday" title="예배 날짜가 있는 달의 생일자를 광고 맨 끝 장에 넣습니다">🎂 생일자 넣기</button>
+        </div>
         <span class="hint">받은 광고를 그대로 붙여 넣으세요. <b>1. 2. 3.</b> 처럼 번호로 시작하는 줄(또는 ◆ 줄, 빈 줄 다음 줄)이 제목(주황색 ◆)이 되고,
           그 아래 줄들은 내용이 됩니다. 한 장이 차면 알아서 다음 장으로 넘기며, 직접 넘기려면 <code>---</code> 만 적은 줄을 넣으세요.</span>
       </div>
@@ -539,6 +587,18 @@ export function mount(root, rerender = () => {}) {
     const on = () => { f[el.dataset.k] = el.value; saveForm(); sync(); };
     el.addEventListener("input", on);
     el.addEventListener("change", on);
+  });
+
+  // 생일자 넣기 — 예배 날짜의 달
+  root.querySelector("#subBday").addEventListener("click", () => {
+    const month = +String(f.date || "").split("-")[1] || new Date().getMonth() + 1;
+    const b = birthdayBlock(month);
+    if (!b) { toast(`${month}월 생일자가 없습니다. (생년월일이 적힌 사람만 나옵니다)`, "err"); return; }
+    const ta = root.querySelector("#sub-ads");
+    ta.value = withBirthdays(ta.value, b.text);
+    ta.dispatchEvent(new Event("input"));
+    ta.scrollTop = ta.scrollHeight;
+    toast(`${month}월 생일자 ${b.count}명을 광고 마지막 장에 넣었습니다.`);
   });
 
   // 틀 파일 고르기
