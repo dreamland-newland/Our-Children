@@ -17,14 +17,17 @@ let playsErr = "";
 
 const TEMPO = { fast: "빠른", slow: "느린" };
 const thisYear = new Date().getFullYear();
-const fmtDate = (d, withYear = false) => {
+const WEEK = "일월화수목금토";
+const fmtDate = (d, withYear = false, withDay = false) => {
   const [y, m, dd] = String(d).split("-").map(Number);
-  return `${withYear || y !== thisYear ? `${y}년 ` : ""}${m}월 ${dd}일`;
+  return `${withYear || y !== thisYear ? `${y}년 ` : ""}${m}월 ${dd}일`
+    + (withDay ? ` (${WEEK[new Date(y, m - 1, dd).getDay()]})` : "");
 };
-/** 이 곡의 부른 기록 (곡 id 로, 모음에 없던 때 부른 것은 제목으로) — 최근 것부터 */
-const playsOf = (song) => plays.filter((p) => (p.song_id ? String(p.song_id) === String(song.id) : p.title === song.title));
-
 const squash = (s) => String(s ?? "").replace(/\s+/g, "").toLowerCase();
+/** 제목이 같은가 — 띄어쓰기는 따지지 않습니다 («나는보기원하네» = «나는 보기 원하네») */
+const sameTitle = (a, b) => squash(a) === squash(b);
+/** 이 곡의 부른 기록 (곡 id 로, 모음에 없던 때 부른 것은 제목으로) — 최근 것부터 */
+const playsOf = (song) => plays.filter((p) => (p.song_id ? String(p.song_id) === String(song.id) : sameTitle(p.title, song.title)));
 const isNarrow = () => matchMedia("(max-width: 760px)").matches;
 
 export function html() {
@@ -97,8 +100,8 @@ export function mount(root) {
     if (playsErr) return `<div class="sg-none">${esc(playsErr)}</div>`;
     const l = playsOf(song);
     if (!l.length) return '<div class="sg-none">아직 부른 기록이 없습니다. 자막 PPT 를 만들 때 들어간 곡이 예배 날짜와 함께 여기에 쌓입니다.</div>';
-    return `<div class="sg-plays-sum">모두 <b>${l.length}번</b> · 마지막 <b>${esc(fmtDate(l[0].worship_date, true))}</b></div>
-      <ul class="sg-plays">${l.map((p) => `<li><span>${esc(fmtDate(p.worship_date, true))}</span><small>${esc(p.slot)}</small></li>`).join("")}</ul>`;
+    return `<div class="sg-plays-sum">모두 <b>${l.length}번</b> · 마지막 <b>${esc(fmtDate(l[0].worship_date, true, true))}</b></div>
+      <ul class="sg-plays">${l.map((p) => `<li><span>${esc(fmtDate(p.worship_date, true, true))}</span><small>${esc(p.slot)}</small></li>`).join("")}</ul>`;
   };
 
   const curSong = () => songs.find((x) => String(x.id) === String(openId));
@@ -292,7 +295,7 @@ export function mount(root) {
 
   /** 지난 송리스트 — 예배 날짜마다 그날 부른 곡 (최근 것부터). 곡을 누르면 그 곡을 엽니다. */
   const slotRank = (slot) => (/결단/.test(slot) ? 99 : +(/\d+/.exec(slot) || [50])[0]);
-  const songOfPlay = (p) => songs.find((x) => (p.song_id ? String(x.id) === String(p.song_id) : x.title === p.title));
+  const songOfPlay = (p) => songs.find((x) => (p.song_id ? String(x.id) === String(p.song_id) : sameTitle(x.title, p.title)));
   const playsByDate = () => {
     const byDate = new Map();
     for (const p of plays) {
@@ -308,35 +311,68 @@ export function mount(root) {
     const p2 = (n) => String(n).padStart(2, "0");
     return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
   };
-  const SLOTS = ["찬양 1", "찬양 2", "찬양 3", "찬양 4", "결단 찬양"];
+  //  찬양 칸 — 처음엔 3칸, «＋ 찬양 추가» 로 찬양 4 · 5 · 6 … 늘립니다 (결단 찬양은 늘 맨 끝)
+  const slotsOf = (n) => [...Array.from({ length: n }, (_, i) => `찬양 ${i + 1}`), "결단 찬양"];
 
   const showPast = () => {
     let mode = "list", editDate = null;      // list · edit
-    const listHtml = () => {
+    let nPraise = 3;                         // 고치는 화면의 찬양 칸 수
+    let pastQ = "";
+    /** 날짜를 여러 모양으로 — «12/20», «12.20», «12월 20일», «2026-12-20», «12월» 어느 것으로 찾아도 */
+    const dateKeys = (d) => {
+      const [y, m, dd] = d.split("-").map(Number);
+      const p2 = (n) => String(n).padStart(2, "0");
+      return [d, `${y}.${m}.${dd}`, `${y}.${p2(m)}.${p2(dd)}`, `${m}/${dd}`, `${p2(m)}/${p2(dd)}`, `${m}.${dd}`, `${m}-${dd}`,
+        `${y}년${m}월${dd}일`, `${p2(m)}${p2(dd)}`, `${String(y).slice(2)}${p2(m)}${p2(dd)}`, `${WEEK[new Date(y, m - 1, dd).getDay()]}요일`];
+    };
+    const listHtml = () => playsErr ? `<div class="sg-none">${esc(playsErr)}</div>` : `
+      <div class="sg-past-top">
+        <input type="search" data-pq placeholder="날짜 · 찬양 제목 · 가사로 찾기 (예: 12/20, 12월, 은혜)" value="${esc(pastQ)}" aria-label="지난 송리스트 찾기">
+        <button class="btn btn-sm btn-primary" type="button" data-add>＋ 기록 추가</button>
+      </div>
+      <div data-past-res></div>`;
+    const resHtml = () => {
       const byDate = playsByDate();
-      const top = `<div class="sg-past-top"><button class="btn btn-sm btn-primary" type="button" data-add>＋ 기록 추가</button></div>`;
-      if (playsErr) return `<div class="sg-none">${esc(playsErr)}</div>`;
-      if (!byDate.size) return top + '<div class="sg-none">아직 기록이 없습니다. 자막 PPT 를 만들면 그날 예배 날짜와 찬양이 여기에 쌓이고, «＋ 기록 추가» 로 지난 기록을 직접 넣을 수도 있습니다.</div>';
-      return top + `<div class="sg-past">${[...byDate].map(([d, l]) => `
+      if (!byDate.size) return '<div class="sg-none">아직 기록이 없습니다. 자막 PPT 를 만들면 그날 예배 날짜와 찬양이 여기에 쌓이고, «＋ 기록 추가» 로 지난 기록을 직접 넣을 수도 있습니다.</div>';
+      const q = squash(pastQ);
+      const shown = [];
+      for (const [d, l] of byDate) {
+        if (!q) { shown.push([d, l, null]); continue; }
+        if (dateKeys(d).some((k) => squash(k).includes(q))) { shown.push([d, l, null]); continue; }
+        //  제목 · 가사로 맞는 곡이 있는 날만, 맞는 곡에 표시
+        const hits = new Set(l.filter((p) => squash(p.title).includes(q) || squash(songOfPlay(p)?.lyrics).includes(q)));
+        if (hits.size) shown.push([d, l, hits]);
+      }
+      if (!shown.length) return '<div class="sg-none">찾는 기록이 없습니다.</div>';
+      return (q ? `<div class="sg-count">${shown.length}번의 예배</div>` : "") + `<div class="sg-past">${shown.map(([d, l, hits]) => `
           <section>
-            <div class="sg-past-h"><h4>${esc(fmtDate(d, true))}</h4>
+            <div class="sg-past-h"><h4>${esc(fmtDate(d, true, true))}</h4>
               <button class="btn btn-sm" type="button" data-edit-date="${esc(d)}">고치기</button></div>
             <ol>${l.map((p) => {
               const song = songOfPlay(p);
-              return `<li><small>${esc(p.slot)}</small>${song
+              return `<li${hits?.has(p) ? ' class="hit"' : ""}><small>${esc(p.slot)}</small>${song
                 ? `<button type="button" data-past="${esc(song.id)}">${esc(p.title)}</button>`
                 : `<span>${esc(p.title)}</span>`}</li>`;
             }).join("")}</ol>
           </section>`).join("")}</div>`;
     };
-    const editHtml = () => {
+    const paintRes = () => { const r = host.querySelector("[data-past-res]"); if (r) r.innerHTML = resHtml(); };
+    const editHtml = (keep = null) => {
       const old = editDate ? playsByDate().get(editDate) || [] : [];
-      const val = (slot) => old.find((p) => p.slot === slot)?.title || "";
+      const val = (slot) => (keep ? keep[slot] : old.find((p) => p.slot === slot)?.title) || "";
       return `
         <div class="sg-pform">
-          <label>예배 날짜 <input type="date" data-pdate value="${esc(editDate || lastSunday())}"></label>
+          <div class="sg-plabel">
+            <span>예배 날짜</span>
+            <div class="sg-datebox">
+              <input type="hidden" data-pdate value="${esc(keep?.date || editDate || lastSunday())}">
+              <button type="button" class="sg-datebtn" data-cal-toggle>${esc(fmtDate(keep?.date || editDate || lastSunday(), true, true))} 📅</button>
+              <div class="sg-cal" data-cal hidden></div>
+            </div>
+          </div>
           <div class="sg-pwarn hint" data-pwarn></div>
-          ${SLOTS.map((sl) => `<label>${sl} <input type="text" list="sgPastSongs" data-slot="${esc(sl)}" value="${esc(val(sl))}" placeholder="곡 제목 (비워 두면 없음)"></label>`).join("")}
+          ${slotsOf(nPraise).map((sl) => `${sl === "결단 찬양" ? `<button class="btn btn-sm sg-padd" type="button" data-padd>＋ 찬양 추가 (찬양 ${nPraise + 1})</button>` : ""}
+            <label>${sl} <input type="text" list="sgPastSongs" data-slot="${esc(sl)}" value="${esc(val(sl))}" placeholder="곡 제목 (비워 두면 없음)"></label>`).join("")}
           <datalist id="sgPastSongs">${songs.map((x) => `<option value="${esc(x.title)}">`).join("")}</datalist>
           <div class="sg-pfoot">
             ${editDate ? '<button class="btn btn-sm btn-danger" type="button" data-pdel>이 날짜 지우기</button>' : ""}
@@ -346,10 +382,52 @@ export function mount(root) {
           </div>
         </div>`;
     };
-    let host = null;
+    let host = null, keep = null;
+    /** 고치는 화면에 적어 둔 것 (칸을 늘릴 때 그대로 두려고) */
+    const grab = () => {
+      const o = { date: host.querySelector("[data-pdate]")?.value || "" };
+      host.querySelectorAll("[data-slot]").forEach((i) => { o[i.dataset.slot] = i.value; });
+      return o;
+    };
+    //  고칠 날짜에 찬양이 몇 번까지 있었는지에 맞춰 칸 수를 정합니다
+    const startEdit = (date) => {
+      mode = "edit"; editDate = date;
+      const nums = (date ? playsByDate().get(date) || [] : []).map((p) => +(/^찬양\s*(\d+)/.exec(p.slot) || [])[1] || 0);
+      nPraise = Math.max(3, ...nums);
+      paint();
+    };
     const paint = () => {
-      host.innerHTML = mode === "list" ? listHtml() : editHtml();
-      if (mode === "edit") checkDate();
+      host.innerHTML = mode === "list" ? listHtml() : editHtml(keep);
+      keep = null;
+      if (mode === "edit") checkDate(); else paintRes();
+    };
+    //  한국어 달력 — 일요일부터, 주일은 빨간 글씨
+    let calMonth = null;                     // "yyyy-mm" 보고 있는 달
+    const paintCal = () => {
+      const box = host.querySelector("[data-cal]");
+      if (!box) return;
+      const sel = host.querySelector("[data-pdate]").value;
+      const [y, m] = calMonth.split("-").map(Number);
+      const first = new Date(y, m - 1, 1).getDay(), days = new Date(y, m, 0).getDate();
+      const p2 = (n) => String(n).padStart(2, "0");
+      const today = (() => { const t = new Date(); return `${t.getFullYear()}-${p2(t.getMonth() + 1)}-${p2(t.getDate())}`; })();
+      const has = playsByDate();
+      let cells = "";
+      for (let i = 0; i < first; i++) cells += "<span></span>";
+      for (let d = 1; d <= days; d++) {
+        const v = `${y}-${p2(m)}-${p2(d)}`;
+        const cls = [(first + d - 1) % 7 === 0 ? "sun" : (first + d - 1) % 7 === 6 ? "sat" : "", v === sel ? "on" : "", v === today ? "today" : "", has.has(v) ? "has" : ""].filter(Boolean).join(" ");
+        cells += `<button type="button" data-cal-day="${v}"${cls ? ` class="${cls}"` : ""}>${d}</button>`;
+      }
+      box.innerHTML = `
+        <div class="sg-cal-h">
+          <button type="button" data-cal-move="-1" aria-label="지난달">‹</button>
+          <b>${y}년 ${m}월</b>
+          <button type="button" data-cal-move="1" aria-label="다음 달">›</button>
+        </div>
+        <div class="sg-cal-w">${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ""}>${w}</span>`).join("")}</div>
+        <div class="sg-cal-g">${cells}</div>
+        <div class="sg-cal-f">● 기록이 있는 날</div>`;
     };
     //  이미 기록이 있는 날짜를 새로 고르면 덮어쓴다고 알려 줍니다
     const checkDate = () => {
@@ -366,7 +444,9 @@ export function mount(root) {
       onMount(el) {
         host = el.querySelector("[data-past-host]");
         paint();
-        el.addEventListener("input", (e) => { if (e.target.matches("[data-pdate]")) checkDate(); });
+        el.addEventListener("input", (e) => {
+          if (e.target.matches("[data-pq]")) { pastQ = e.target.value.trim(); paintRes(); }
+        });
         el.addEventListener("click", async (e) => {
           const b = e.target.closest("[data-past]");
           if (b) {
@@ -376,12 +456,37 @@ export function mount(root) {
             list.querySelector("button.on")?.scrollIntoView({ block: "nearest" });
             return;
           }
-          if (e.target.closest("[data-add]")) { mode = "edit"; editDate = null; paint(); return; }
+          if (e.target.closest("[data-cal-toggle]")) {
+            const cal = host.querySelector("[data-cal]");
+            cal.hidden = !cal.hidden;
+            if (!cal.hidden) { calMonth = host.querySelector("[data-pdate]").value.slice(0, 7); paintCal(); }
+            return;
+          }
+          const mv = e.target.closest("[data-cal-move]");
+          if (mv) {
+            const [y, m] = calMonth.split("-").map(Number);
+            const t = new Date(y, m - 1 + +mv.dataset.calMove, 1);
+            calMonth = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`;
+            paintCal(); return;
+          }
+          const day = e.target.closest("[data-cal-day]");
+          if (day) {
+            host.querySelector("[data-pdate]").value = day.dataset.calDay;
+            host.querySelector("[data-cal-toggle]").textContent = `${fmtDate(day.dataset.calDay, true, true)} 📅`;
+            host.querySelector("[data-cal]").hidden = true;
+            checkDate(); return;
+          }
+          if (e.target.closest("[data-add]")) { startEdit(null); return; }
           const ed = e.target.closest("[data-edit-date]");
-          if (ed) { mode = "edit"; editDate = ed.dataset.editDate; paint(); return; }
+          if (ed) { startEdit(ed.dataset.editDate); return; }
+          if (e.target.closest("[data-padd]")) {
+            keep = grab(); nPraise++; paint();
+            host.querySelector(`[data-slot="찬양 ${nPraise}"]`)?.focus();
+            return;
+          }
           if (e.target.closest("[data-pcancel]")) { mode = "list"; paint(); return; }
           if (e.target.closest("[data-pdel]")) {
-            if (!(await confirmDialog(`${fmtDate(editDate, true)} 기록을 지울까요?`))) return;
+            if (!(await confirmDialog(`${fmtDate(editDate, true, true)} 기록을 지울까요?`))) return;
             try { await api.savePlays(editDate, []); await reloadPlays(); toast("기록을 지웠습니다."); mode = "list"; paint(); }
             catch (err) { toast(err.message, "err"); }
             return;
@@ -393,7 +498,11 @@ export function mount(root) {
             const rows = [...host.querySelectorAll("[data-slot]")]
               .map((i) => ({ slot: i.dataset.slot, title: i.value.trim() }))
               .filter((r) => r.title)
-              .map((r) => ({ ...r, song_id: songsAreLocal() ? null : songs.find((x) => x.title === r.title)?.id || null }));
+              .map((r) => {
+                const song = songs.find((x) => sameTitle(x.title, r.title));
+                //  모음에 있는 곡이면 모음의 제목(띄어쓰기까지)으로 맞춰 둡니다
+                return song ? { ...r, title: song.title, song_id: songsAreLocal() ? null : song.id } : { ...r, song_id: null };
+              });
             if (!rows.length) { toast("곡을 하나 이상 적어 주세요.", "err"); return; }
             sv.disabled = true;
             try {
@@ -401,7 +510,7 @@ export function mount(root) {
               await api.savePlays(date, rows);
               await reloadPlays();
               const miss = rows.filter((r) => !r.song_id).length;
-              toast(`${fmtDate(date, true)} 기록을 저장했습니다.` + (miss ? ` (찬양 모음에 없는 곡 ${miss}개는 제목만 남깁니다)` : ""));
+              toast(`${fmtDate(date, true, true)} 기록을 저장했습니다.` + (miss ? ` (찬양 모음에 없는 곡 ${miss}개는 제목만 남깁니다)` : ""));
               mode = "list"; paint();
             } catch (err) { toast(err.message, "err"); sv.disabled = false; }
           }

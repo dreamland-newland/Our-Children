@@ -89,13 +89,13 @@ const store = {
     writeLocal(list);
   },
   /** 찬양 모음 창에서 고칠 때 — 제목도 바꿀 수 있게 id 로 찾습니다 (id 가 없으면 새 곡) */
-  async update({ id, title, lyrics }) {
+  async update({ id, title, lyrics, tempo }) {
     mustLogin();
     if (!songsLocal) return api.saveSong({ id, title, lyrics });
     const list = readLocal();
     if (list.some((x) => x.title === title && x.id !== id)) throw new Error("같은 제목의 찬양이 이미 있습니다.");
     const cur = id && list.find((x) => x.id === id);
-    if (cur) Object.assign(cur, { title, lyrics }); else list.push({ id: newId(), title, lyrics });
+    if (cur) Object.assign(cur, { title, lyrics, tempo: tempo || null }); else list.push({ id: newId(), title, lyrics, tempo: tempo || null });
     writeLocal(list);
   },
   async remove(id) {
@@ -964,7 +964,13 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
         <button class="btn btn-sm" type="button" data-new>＋ 새 찬양</button>
       </div>
       <div class="lib-main">
-        <input type="text" class="lib-title" placeholder="찬양 제목" aria-label="찬양 제목">
+        <div class="lib-trow">
+          <input type="text" class="lib-title" placeholder="찬양 제목" aria-label="찬양 제목">
+          <div class="sg-tempo-seg lib-tempo" role="group" aria-label="분류 (빠른 · 느린)">
+            <button type="button" data-ltempo="fast">빠른</button>
+            <button type="button" data-ltempo="slow">느린</button>
+          </div>
+        </div>
         <textarea class="lib-lyrics" spellcheck="false" aria-label="가사"
           placeholder="가사를 적으세요.&#10;빈 줄을 넣으면 거기서 다음 장으로 넘어갑니다."></textarea>
         <div class="lib-note hint"></div>
@@ -996,7 +1002,14 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
       box.closest(".modal")?.classList.add("lib-modal");
       const $ = (s) => box.querySelector(s);
       const list = $(".lib-list"), title = $(".lib-title"), lyrics = $(".lib-lyrics");
-      const dirty = () => title.value.trim() !== (cur?.title || "") || lyrics.value.trim() !== (cur?.lyrics || "").trim();
+      let tempo = null;                         // 고른 분류 — "fast" · "slow" · null(미분류)
+      const paintTempo = () => box.querySelectorAll("[data-ltempo]").forEach((b) => {
+        const on = b.dataset.ltempo === tempo;
+        b.classList.toggle("on", on);
+        b.title = on ? "한 번 더 누르면 미분류" : `«${b.textContent}» 으로 분류`;
+      });
+      const dirty = () => title.value.trim() !== (cur?.title || "") || lyrics.value.trim() !== (cur?.lyrics || "").trim()
+        || (tempo || null) !== (cur?.tempo || null);
       const hit = (x) => {
         if (!query) return true;
         const q = squashName(query).toLowerCase();
@@ -1124,6 +1137,7 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
       const show = (song) => {
         cur = song;
         title.value = song?.title || ""; lyrics.value = song?.lyrics || "";
+        tempo = song?.tempo || null; paintTempo();
         lyrics.scrollTop = 0;
         paintList(); paintNote();
         loadSheets();
@@ -1153,14 +1167,26 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
         e.target.disabled = true;
         try {
           const before = cur && { ...cur };
-          await store.update({ id: cur?.id, title: t, lyrics: l });
+          await store.update({ id: cur?.id, title: t, lyrics: l, tempo });
           await reload();
+          //  분류 — 새 곡은 저장한 뒤에야 id 가 생겨서 따로 맞춥니다
+          const saved = songs.find((x) => x.title === t);
+          if (saved && !songsLocal && (saved.tempo || null) !== (tempo || null)) {
+            try { await api.setSongTempo(saved.id, tempo); saved.tempo = tempo; }
+            catch (err) { toast(`곡은 저장했지만 분류는 저장하지 못했습니다 — ${err.message}`, "err"); }
+          }
           onSaved(before, { title: t, lyrics: l });
           show(songs.find((x) => x.title === t) || null);
           list.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
           toast(`«${t}» 을(를) 저장했습니다.`);
         } catch (err) { toast(err.message, "err"); }
         e.target.disabled = false;
+      });
+      box.querySelector(".lib-tempo").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-ltempo]");
+        if (!b) return;
+        tempo = tempo === b.dataset.ltempo ? null : b.dataset.ltempo;
+        paintTempo();
       });
       $("[data-del]").addEventListener("click", async () => {
         if (!cur || !(await confirmDialog(`«${cur.title}» 을(를) 찬양 모음에서 지울까요?`))) return;
