@@ -610,6 +610,7 @@ export function mount(root, rerender = () => {}) {
     if (!root.isConnected || !root.querySelector("#subCue")) { document.removeEventListener("paste", onCuePaste); return; }
     const item = [...(e.clipboardData?.items || [])].find((it) => it.kind === "file" && it.type.startsWith("image/"));
     if (!item) return;                       // 글자를 붙여 넣는 것은 그대로 둡니다
+    if (document.querySelector(".lib-modal")) return;   // 찬양 모음 창이 열려 있으면 그쪽(악보)으로
     e.preventDefault();
     fillFromCue(item.getAsFile());
   };
@@ -832,6 +833,7 @@ function openLibrary({ reload, onSaved, put }) {
           <div class="lib-sh-head">
             <b>악보</b><span class="lib-sh-msg hint"></span>
             <span class="lib-gap"></span>
+            <button class="btn btn-sm" type="button" data-sheet-paste title="복사해 둔 그림을 악보로 넣습니다 (Ctrl+V 도 됩니다)">📋 붙여넣기</button>
             <button class="btn btn-sm" type="button" data-sheet-add>＋ 악보 넣기</button>
             <input type="file" accept="image/*" multiple hidden data-sheet-file>
           </div>
@@ -877,7 +879,7 @@ function openLibrary({ reload, onSaved, put }) {
       let sheets = [], shTurn = 0, busy = false;
       const shOk = () => !!cur?.id && !songsLocal;
       const paintSheets = () => {
-        shAdd.disabled = !shOk() || busy;
+        shAdd.disabled = $("[data-sheet-paste]").disabled = !shOk() || busy;
         shMsg.textContent = songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
           : !cur ? "— 먼저 곡을 저장하면 넣을 수 있습니다."
           : busy ? "— 올리는 중…"
@@ -936,13 +938,30 @@ function openLibrary({ reload, onSaved, put }) {
         e.preventDefault();
         addSheets(e.dataTransfer?.files || []);
       });
-      //  이 창이 열려 있는 동안 붙여 넣은 그림은 악보로 넣습니다 (큐시트 읽기로 가지 않게 막습니다)
-      box.addEventListener("paste", (e) => {
+      //  이 창이 열려 있는 동안 붙여 넣은 그림은 악보로 넣습니다 — 창 안 어디를 눌러 두었든 (큐시트 읽기로 가지 않게 막습니다)
+      const onPaste = (e) => {
+        if (!box.isConnected) { document.removeEventListener("paste", onPaste, true); return; }
+        if (document.querySelector(".sheet-view") || box.closest(".overlay")?.nextElementSibling) return;   // 위에 다른 창이 떠 있으면 넘어갑니다
         const files = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file" && it.type.startsWith("image/")).map((it) => it.getAsFile());
         if (!files.length) return;
         e.preventDefault(); e.stopPropagation();
         if (!shOk()) { toast(songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
         addSheets(files);
+      };
+      document.addEventListener("paste", onPaste, true);
+      //  휴대폰처럼 Ctrl+V 가 없는 곳에서는 단추로
+      $("[data-sheet-paste]").addEventListener("click", async () => {
+        try {
+          if (!navigator.clipboard?.read) throw new Error("no-api");
+          const got = [];
+          for (const item of await navigator.clipboard.read()) {
+            const type = item.types.find((t) => t.startsWith("image/"));
+            if (type) { const b = await item.getType(type); got.push(new File([b], `악보.${type.split("/")[1] || "png"}`, { type })); }
+          }
+          if (got.length) addSheets(got); else toast("복사해 둔 그림이 없습니다. 악보 그림을 먼저 복사해 주세요.", "err");
+        } catch {
+          toast("이 브라우저에서는 단추로 붙여 넣을 수 없습니다. Ctrl+V 를 누르거나 «＋ 악보 넣기» 를 써 주세요.", "err");
+        }
       });
 
       const show = (song) => {
