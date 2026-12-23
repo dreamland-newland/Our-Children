@@ -2603,7 +2603,10 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
   font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 99px; cursor: pointer; }
 .sg-chips button.on { background: var(--text-primary); border-color: var(--text-primary); color: var(--surface); font-weight: 600; }
 .sg-past-top { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
-.sg-past-top input { flex: 1; min-width: 0; }
+.sg-past-top .s-box { flex: 1; }
+/* 찾기 칸만 감싸는 상자 — 지우기(✕) 단추가 칸 안 오른쪽에 오게 */
+.s-box { min-width: 0; }
+.s-box > input { width: 100%; }
 .sg-past-top .btn { flex: none; }
 .sg-past li.hit { background: var(--series-1-soft); border-radius: 6px; margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
 .sg-plabel { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: start; gap: 10px; font-size: 13.5px; color: var(--text-secondary); }

@@ -44,7 +44,7 @@ export function html() {
   </div>
   <div class="sg${openId ? " open" : ""}" id="sg">
     <section class="card sg-side">
-      <input type="search" id="sgQ" placeholder="제목·가사로 찾기" aria-label="찬양 찾기" value="${esc(query)}">
+      <div class="s-box"><input type="search" id="sgQ" placeholder="제목·가사로 찾기" aria-label="찬양 찾기" value="${esc(query)}"></div>
       <div class="sg-filters">
         <div class="sg-chips" role="group" aria-label="분류">
           ${[["all", "전체"], ["fast", "빠른"], ["slow", "느린"], ["none", "미분류"]].map(([k, l]) =>
@@ -327,7 +327,7 @@ export function mount(root) {
     };
     const listHtml = () => playsErr ? `<div class="sg-none">${esc(playsErr)}</div>` : `
       <div class="sg-past-top">
-        <input type="search" data-pq placeholder="날짜 · 찬양 제목 · 가사로 찾기 (예: 12/20, 12월, 은혜)" value="${esc(pastQ)}" aria-label="지난 송리스트 찾기">
+        <div class="s-box"><input type="search" data-pq placeholder="날짜 · 찬양 제목 · 가사로 찾기 (예: 12/20, 12월, 은혜)" value="${esc(pastQ)}" aria-label="지난 송리스트 찾기"></div>
         <button class="btn btn-sm btn-primary" type="button" data-add>＋ 기록 추가</button>
       </div>
       <div data-past-res></div>`;

@@ -955,7 +955,7 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
   const body = `
     <div class="lib">
       <div class="lib-side">
-        <input type="search" class="lib-q" placeholder="제목·가사로 찾기" aria-label="찬양 찾기">
+        <div class="s-box"><input type="search" class="lib-q" placeholder="제목·가사로 찾기" aria-label="찬양 찾기"></div>
         <div class="lib-qbar">
           <span class="lib-count"></span>
           <label class="lib-only"><input type="checkbox" class="lib-titleonly"${titleOnly() ? " checked" : ""}> 제목으로만 찾기</label>
