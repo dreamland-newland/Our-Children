@@ -11,6 +11,19 @@ let songs = [];
 let withSheets = new Set(); // 악보가 있는 곡 id
 let loaded = false;
 let tab = "sheets";         // 곡을 열면 늘 «악보» 탭부터
+let tempoF = "all";         // 분류로 거르기: all · fast · slow · none
+let sortBy = "title";       // title(가나다) · recent(최근 부른 순)
+let plays = [];             // 부른 기록 [{worship_date, slot, song_id, title}] — 최근 것부터
+let playsErr = "";
+
+const TEMPO = { fast: "빠른", slow: "느린" };
+const thisYear = new Date().getFullYear();
+const fmtDate = (d, withYear = false) => {
+  const [y, m, dd] = String(d).split("-").map(Number);
+  return `${withYear || y !== thisYear ? `${y}년 ` : ""}${m}월 ${dd}일`;
+};
+/** 이 곡의 부른 기록 (곡 id 로, 모음에 없던 때 부른 것은 제목으로) — 최근 것부터 */
+const playsOf = (song) => plays.filter((p) => (p.song_id ? String(p.song_id) === String(song.id) : p.title === song.title));
 
 const squash = (s) => String(s ?? "").replace(/\s+/g, "").toLowerCase();
 const isNarrow = () => matchMedia("(max-width: 760px)").matches;
@@ -29,7 +42,17 @@ export function html() {
   <div class="sg${openId ? " open" : ""}" id="sg">
     <section class="card sg-side">
       <input type="search" id="sgQ" placeholder="제목·가사로 찾기" aria-label="찬양 찾기" value="${esc(query)}">
+      <div class="sg-filters">
+        <div class="sg-chips" role="group" aria-label="분류">
+          ${[["all", "전체"], ["fast", "빠른"], ["slow", "느린"], ["none", "미분류"]].map(([k, l]) =>
+            `<button type="button" data-tempo-f="${k}"${tempoF === k ? ' class="on"' : ""}>${l}</button>`).join("")}
+        </div>
+      </div>
       <div class="lib-qbar">
+        <select id="sgSort" aria-label="정렬">
+          <option value="title"${sortBy === "title" ? " selected" : ""}>가나다순</option>
+          <option value="recent"${sortBy === "recent" ? " selected" : ""}>최근 부른 순</option>
+        </select>
         <span class="sg-count" id="sgCount"></span>
         <label class="lib-only"><input type="checkbox" id="sgTitleOnly"${titleOnly() ? " checked" : ""}> 제목으로만 찾기</label>
       </div>
@@ -45,13 +68,32 @@ export function mount(root) {
   let sheets = [], turn = 0, busy = false;
 
   const hit = (x) => !query || squash(x.title).includes(squash(query)) || (!titleOnly() && squash(x.lyrics).includes(squash(query)));
+  const tempoHit = (x) => tempoF === "all" || (tempoF === "none" ? !x.tempo : x.tempo === tempoF);
+  const lastOf = new Map();       // 곡 id → 마지막으로 부른 날짜
+  const countOf = new Map();
+  const indexPlays = () => {
+    lastOf.clear(); countOf.clear();
+    for (const x of songs) {
+      const l = playsOf(x);
+      if (l.length) { lastOf.set(String(x.id), l[0].worship_date); countOf.set(String(x.id), l.length); }
+    }
+  };
   const paintList = () => {
-    const shown = songs.filter(hit);
+    let shown = songs.filter((x) => hit(x) && tempoHit(x));
+    if (sortBy === "recent") {
+      //  부른 곡을 최근 것부터, 안 부른 곡은 그 뒤에 원래 순서대로
+      const at = new Map(songs.map((x, i) => [x, i]));
+      shown = [...shown].sort((a, b) => String(lastOf.get(String(b.id)) || "").localeCompare(String(lastOf.get(String(a.id)) || "")) || at.get(a) - at.get(b));
+    }
+    root.querySelectorAll("[data-tempo-f]").forEach((b) => b.classList.toggle("on", b.dataset.tempoF === tempoF));
     $("#sgStat").textContent = loaded ? `모두 ${songs.length}곡 · 🎼 악보 있는 곡 ${songs.filter((x) => withSheets.has(String(x.id))).length}곡` : "불러오는 중…";
-    $("#sgCount").textContent = query ? `${shown.length}곡 찾음` : "";
+    $("#sgCount").textContent = query || tempoF !== "all" ? `${shown.length}곡` : "";
     list.innerHTML = shown.map((x) => `
       <li><button type="button" data-id="${esc(x.id)}"${String(x.id) === String(openId) ? ' class="on" aria-current="true"' : ""}>
-        <span class="sg-t">${esc(x.title)}</span>${withSheets.has(String(x.id)) ? '<span class="sg-tag" title="악보 있음">🎼</span>' : ""}
+        <span class="sg-t">${esc(x.title)}</span>
+        ${lastOf.has(String(x.id)) ? `<span class="sg-last" title="마지막으로 부른 날">${esc(fmtDate(lastOf.get(String(x.id))).replace(/^\d+년 /, (m) => m.slice(2)))}</span>` : ""}
+        ${x.tempo ? `<span class="sg-tempo ${x.tempo}">${TEMPO[x.tempo]}</span>` : ""}
+        ${withSheets.has(String(x.id)) ? '<span class="sg-tag" title="악보 있음">🎼</span>' : ""}
       </button></li>`).join("")
       || `<li class="sg-empty">${loaded ? (query ? "찾는 곡이 없습니다." : "아직 저장된 찬양이 없습니다. «＋ 새 찬양» 을 눌러 넣어 보세요.") : "불러오는 중…"}</li>`;
   };
@@ -59,6 +101,14 @@ export function mount(root) {
   /** 가사 — 빈 줄로 나뉜 덩어리마다 한 문단 */
   const lyricsHtml = (text) => String(text || "").trim().split(/\n\s*\n/)
     .map((p) => `<p>${esc(p.trim())}</p>`).join("") || '<p class="sg-none">가사가 없습니다.</p>';
+
+  const playsHtml = (song) => {
+    if (playsErr) return `<div class="sg-none">${esc(playsErr)}</div>`;
+    const l = playsOf(song);
+    if (!l.length) return '<div class="sg-none">아직 부른 기록이 없습니다. 자막 PPT 를 만들 때 들어간 곡이 예배 날짜와 함께 여기에 쌓입니다.</div>';
+    return `<div class="sg-plays-sum">모두 <b>${l.length}번</b> · 마지막 <b>${esc(fmtDate(l[0].worship_date, true))}</b></div>
+      <ul class="sg-plays">${l.map((p) => `<li><span>${esc(fmtDate(p.worship_date, true))}</span><small>${esc(p.slot)}</small></li>`).join("")}</ul>`;
+  };
 
   const curSong = () => songs.find((x) => String(x.id) === String(openId));
 
@@ -73,6 +123,9 @@ export function mount(root) {
       <div class="sg-head">
         <button class="btn btn-sm sg-back" type="button" data-back>← 목록</button>
         <h2>${esc(song.title)}</h2>
+        <div class="sg-tempo-seg" role="group" aria-label="분류">
+          ${Object.entries(TEMPO).map(([k, l]) => `<button type="button" data-tempo="${k}"${song.tempo === k ? ' class="on"' : ""} title="${song.tempo === k ? "한 번 더 누르면 미분류" : `«${l}» 으로 분류`}">${l}</button>`).join("")}
+        </div>
         <div class="sg-acts">
           <button class="btn btn-sm" type="button" data-save-all hidden>⬇ ${isTouch() ? "앨범에 저장" : "악보 받기"}</button>
           <button class="btn btn-sm" type="button" data-edit>✏️ 고치기</button>
@@ -81,6 +134,7 @@ export function mount(root) {
       <div class="sg-tabs" role="tablist">
         <button type="button" role="tab" data-tab="sheets">악보<span class="sg-tab-n" data-sheet-n></span></button>
         <button type="button" role="tab" data-tab="lyrics">가사</button>
+        <button type="button" role="tab" data-tab="plays">부른 기록${playsOf(song).length ? `<span class="sg-tab-n">${playsOf(song).length}</span>` : ""}</button>
       </div>
       <div class="sg-pane" data-pane="sheets">
         <div class="sg-sheets" data-sheets></div>
@@ -95,7 +149,8 @@ export function mount(root) {
           </div>
         </div>
       </div>
-      <div class="sg-pane sg-lyrics" data-pane="lyrics">${lyricsHtml(song.lyrics)}</div>`;
+      <div class="sg-pane sg-lyrics" data-pane="lyrics">${lyricsHtml(song.lyrics)}</div>
+      <div class="sg-pane" data-pane="plays">${playsHtml(song)}</div>`;
     paintTab();
     loadSheetsOf(song);
   };
@@ -173,11 +228,13 @@ export function mount(root) {
   };
 
   const refresh = async () => {
-    const [l, ids] = await Promise.all([
+    const [l, ids, pl] = await Promise.all([
       loadSongs().catch((err) => { toast(err.message, "err"); return songs; }),
       api.sheetSongIds(),
+      api.listPlays().then((r) => { playsErr = ""; return r; }, (err) => { playsErr = err.message; return []; }),
     ]);
-    songs = l; withSheets = new Set([...ids].map(String)); loaded = true;
+    songs = l; withSheets = new Set([...ids].map(String)); plays = pl; loaded = true;
+    indexPlays();
     if (!root.isConnected) return;
     if (openId && !songs.some((x) => String(x.id) === String(openId))) openId = null;   // 지운 곡
     paintList(); paintMain();
@@ -198,6 +255,8 @@ export function mount(root) {
       openLibrary({ reload: refresh, startId: openId, onClose: refresh });
       return;
     }
+    const tp = e.target.closest("[data-tempo]");
+    if (tp) { setTempo(tp.dataset.tempo); return; }
     const tb = e.target.closest("[data-tab]");
     if (tb) { tab = tb.dataset.tab; paintTab(); return; }
     if (e.target.closest("[data-pick]")) { main.querySelector("[data-file]")?.click(); return; }
@@ -224,6 +283,22 @@ export function mount(root) {
     e.preventDefault(); z.classList.remove("drop");
     addFiles(e.dataTransfer?.files || []);
   });
+  //  분류 — 고른 것을 한 번 더 누르면 미분류로
+  const setTempo = async (k) => {
+    const song = curSong();
+    if (!song) return;
+    const next = song.tempo === k ? null : k, before = song.tempo || null;
+    song.tempo = next;
+    paintList(); paintMain();
+    try { await api.setSongTempo(song.id, next); }
+    catch (err) { song.tempo = before; paintList(); paintMain(); toast(err.message, "err"); }
+  };
+  root.querySelector(".sg-chips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tempo-f]");
+    if (b) { tempoF = b.dataset.tempoF; paintList(); }
+  });
+  $("#sgSort").addEventListener("change", (e) => { sortBy = e.target.value; paintList(); });
+
   //  휴대폰처럼 Ctrl+V 가 없는 곳에서는 단추로
   const pasteButton = async () => {
     try {

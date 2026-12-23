@@ -169,6 +169,8 @@ export const teacherPhotoOf = (teacherId) => teacherPhotoUrls.get(teacherId) || 
 export const TEACHER_PHOTO_BUCKET = "teacher-photos";
 /** 찬양 모음의 악보 그림 — «곡 id/올린시각.jpg» (13_song_sheets.sql) */
 export const SHEET_BUCKET = "song-sheets";
+let songCols = "id,title,lyrics,updated_at,tempo";
+const SQL15 = "분류 · 부른 기록이 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 supabase/15_song_tempo_plays.sql 을 한 번 실행해 주세요.";
 const sheetExt = (blob) => ({ "image/png": "png", "image/webp": "webp" })[blob?.type] || "jpg";
 /** 프라이버시 모드에서 비로그인 방문자에게 학생 민감정보를 가리는 중인가 */
 export const isMasked = () => PUBLIC_SCOPE === "basic" && !isLoggedIn();
@@ -426,8 +428,13 @@ const supabaseAdapter = {
     //  서버는 한 번에 1000줄까지만 내주므로, 곡이 많으면 나눠서 받습니다
     const all = [];
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await sb.from("songs").select("id,title,lyrics,updated_at")
+      //  분류(tempo) 칸은 15_song_tempo_plays.sql 을 돌린 뒤에 생깁니다 — 없으면 빼고 다시 받습니다
+      let { data, error } = await sb.from("songs").select(songCols)
         .order("title").order("id").range(from, from + 999);
+      if (error && songCols.includes("tempo") && /tempo/i.test(error.message)) {
+        songCols = "id,title,lyrics,updated_at";
+        ({ data, error } = await sb.from("songs").select(songCols).order("title").order("id").range(from, from + 999));
+      }
       if (error) throw new Error(translate(error.message));
       all.push(...(data || []));
       if (!data || data.length < 1000) break;
@@ -441,6 +448,31 @@ const supabaseAdapter = {
     const { data, error } = await q.select().single();
     if (error) throw new Error(translate(error.message));
     return data;
+  },
+  /** 분류 — "fast" · "slow" · null(미분류) */
+  async setSongTempo(id, tempo) {
+    const { error } = await sb.from("songs").update({ tempo: tempo || null }).eq("id", id);
+    if (error) throw new Error(/tempo/i.test(error.message) ? SQL15 : translate(error.message));
+  },
+  /** 부른 기록 전부 (1년에 200줄 남짓이라 한 번에 받습니다) */
+  async listPlays() {
+    const all = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await sb.from("song_plays").select("worship_date,slot,song_id,title")
+        .order("worship_date", { ascending: false }).range(from, from + 999);
+      if (error) throw new Error(/song_plays/i.test(error.message) ? SQL15 : translate(error.message));
+      all.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    return all;
+  },
+  /** 그날 기록을 새로 씁니다 (같은 날짜로 다시 만들면 덮어씀) */
+  async savePlays(date, rows) {
+    const del = await sb.from("song_plays").delete().eq("worship_date", date);
+    if (del.error) throw new Error(/song_plays/i.test(del.error.message) ? SQL15 : translate(del.error.message));
+    if (!rows.length) return;
+    const { error } = await sb.from("song_plays").insert(rows.map((r) => ({ worship_date: date, ...r })));
+    if (error) throw new Error(translate(error.message));
   },
   async deleteSong(id) {
     const { error } = await sb.from("songs").delete().eq("id", id);
@@ -1036,6 +1068,17 @@ const demoAdapter = {
     this.persist();
     return { ...cur };
   },
+  async setSongTempo(id, tempo) {
+    const cur = (demo.songs || []).find((x) => x.id === id);
+    if (cur) { cur.tempo = tempo || null; this.persist(); }
+  },
+  async listPlays() {
+    return [...(demo.plays || [])].sort((a, b) => String(b.worship_date).localeCompare(String(a.worship_date)));
+  },
+  async savePlays(date, rows) {
+    demo.plays = (demo.plays || []).filter((x) => x.worship_date !== date).concat(rows.map((r) => ({ worship_date: date, ...r })));
+    this.persist();
+  },
   async deleteSong(id) {
     demo.songs = (demo.songs || []).filter((x) => x.id !== id);
     if (demo.sheets) delete demo.sheets[id];
@@ -1499,6 +1542,9 @@ export const api = {
   deleteSong: (id) => adapter.deleteSong(id),
   listSheets: (id) => adapter.listSheets(id),
   sheetSongIds: () => adapter.sheetSongIds().catch(() => new Set()),
+  setSongTempo: (id, t) => adapter.setSongTempo(id, t),
+  listPlays: () => adapter.listPlays(),
+  savePlays: (date, rows) => adapter.savePlays(date, rows),
   addSheet: (id, blob) => adapter.addSheet(id, blob),
   removeSheet: (path) => adapter.removeSheet(path),
 

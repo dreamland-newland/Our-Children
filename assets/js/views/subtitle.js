@@ -1249,6 +1249,7 @@ async function make(f, target = null) {
     ads: f.ads,
     sermon: { title: f.sermonTitle, passage: f.sermonPassage },
   });
+  await recordPlays(f);
 
   if (target) {
     const w = await target.createWritable();
@@ -1259,6 +1260,21 @@ async function make(f, target = null) {
   const name = fileName(f);
   download(result.file, name);
   return { ...result, name };
+}
+
+/** 부른 기록 — 예배 날짜 · 몇 번째 찬양 · 곡. 뺀 구역의 곡은 넣지 않습니다.
+ *  기록이 안 돼도(15_song_tempo_plays.sql 전이거나 로그인 전) PPT 만들기는 그대로 끝냅니다. */
+async function recordPlays(f) {
+  if (!isLoggedIn() || !/^\d{4}-\d{2}-\d{2}$/.test(String(f.date || ""))) return;
+  const off = new Set((f.omit || []).map(squashName));
+  const rows = songList()
+    .filter(([key, label]) => String(f[key] || "").trim() && String(f[key + "Title"] || "").trim() && !off.has(squashName(label)))
+    .map(([key, label]) => {
+      const title = String(f[key + "Title"]).trim();
+      return { slot: label, title, song_id: (!songsLocal && songByTitle(title)?.id) || null };
+    });
+  try { await api.savePlays(f.date, rows); }
+  catch (err) { console.warn("부른 기록을 남기지 못했습니다:", err.message); }
 }
 
 function download(blob, name) {

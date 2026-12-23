@@ -2550,7 +2550,7 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sg-count { font-size: 12px; color: var(--text-muted); }
 .sg-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; }
 .sg-list button { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; border: 0; background: none;
-  padding: 10px 10px; border-radius: 8px; font: inherit; font-size: 14.5px; color: var(--text); cursor: pointer; }
+  padding: 10px 10px; border-radius: 8px; font: inherit; font-size: 14.5px; color: var(--text-primary); cursor: pointer; }
 .sg-list button:hover { background: var(--surface-2); }
 .sg-list button.on { background: var(--series-1-soft); font-weight: 650; }
 .sg-t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -2566,7 +2566,7 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sg-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 14px; }
 .sg-tabs button { border: 0; background: none; font: inherit; font-size: 15px; font-weight: 600; color: var(--text-muted);
   padding: 9px 16px; margin-bottom: -1px; border-bottom: 2.5px solid transparent; cursor: pointer; }
-.sg-tabs button.on { color: var(--text); border-bottom-color: var(--series-1); }
+.sg-tabs button.on { color: var(--text-primary); border-bottom-color: var(--series-1); }
 .sg-tab-n { margin-left: 4px; font-size: 12.5px; color: var(--text-muted); font-weight: 500; }
 .sg-pane[hidden] { display: none; }
 .sg-sheets { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
@@ -2591,4 +2591,26 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
   .sg-head h2 { flex-basis: 100%; order: 2; font-size: 20px; }
   .sg-head .sg-acts { margin-left: auto; }
   .sg-lyrics p { font-size: 17.5px; }
+}
+
+/* 찬양 — 분류 · 정렬 · 부른 기록 */
+.sg-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sg-chips { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+.sg-chips button, .sg-tempo-seg button { border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+  font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 99px; cursor: pointer; }
+.sg-chips button.on { background: var(--text-primary); border-color: var(--text-primary); color: var(--surface); font-weight: 600; }
+#sgSort { width: auto; padding: 4px 8px; font-size: 12.5px; }
+.sg-last { flex: none; font-size: 11.5px; color: var(--text-muted); }
+.sg-tempo { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; }
+.sg-tempo.fast { background: #ffe9d6; color: #b4530b; }
+.sg-tempo.slow { background: #dfeafe; color: #2456b8; }
+.sg-tempo-seg { display: flex; gap: 4px; }
+.sg-tempo-seg button[data-tempo="fast"].on { background: #ffe9d6; border-color: #f3b27a; color: #b4530b; font-weight: 650; }
+.sg-tempo-seg button[data-tempo="slow"].on { background: #dfeafe; border-color: #8fb0ee; color: #2456b8; font-weight: 650; }
+.sg-plays-sum { font-size: 14px; margin-bottom: 10px; }
+.sg-plays { list-style: none; margin: 0; padding: 0; }
+.sg-plays li { display: flex; justify-content: space-between; gap: 10px; padding: 9px 2px; border-bottom: 1px solid var(--border); font-size: 14.5px; }
+.sg-plays small { color: var(--text-muted); font-size: 12.5px; }
+@media (max-width: 760px) {
+  .sg-tempo-seg { order: 1; }
 }
