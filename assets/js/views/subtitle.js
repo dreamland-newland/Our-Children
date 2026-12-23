@@ -2,7 +2,7 @@
 //   매주 바뀌는 것(찬양 1·2·3, 기도 순서, 광고, 설교, 결단 찬양)만 적으면
 //   틀 파일에 끼워 넣어 .pptx 로 내려받습니다. 서버로는 아무것도 보내지 않습니다.
 //   실제로 파일을 고치는 일은 ../pptx-subtitle.js 가 합니다.
-import { state, isActive, api } from "../data.js";
+import { state, isActive, isLoggedIn, api } from "../data.js";
 import { esc, toast, confirmDialog, modal } from "../ui.js";
 import { loadJSZip } from "../xlsx-photos.js";
 import { readCueSheet, findMedley, pickTitle } from "../cuesheet.js";
@@ -58,6 +58,8 @@ const writeLocal = (list) => localStorage.setItem(LOCAL_SONGS, JSON.stringify(li
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random()}`);
 const store = {
   async list() {
+    //  로그인하지 않았으면 교사진이 함께 쓰는 모음은 못 보므로, 이 브라우저에만 모읍니다
+    if (!isLoggedIn()) { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
     try { const l = await api.listSongs(); songsLocal = false; return l; }
     catch { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
   },
@@ -415,7 +417,8 @@ export function mount(root, rerender = () => {}) {
   loadSections();
   const syncSongs = () => {
     root.querySelector("#subSongs").innerHTML = songs.map((x) => `<option value="${esc(x.title)}">`).join("");
-    const where = songsLocal ? " (이 브라우저에만 저장됩니다 — 다른 기기에서는 «내보내기 → 가져오기» 로 옮기세요)" : "";
+    const where = songsLocal && !isLoggedIn() ? " (로그인하지 않아 이 브라우저에만 저장됩니다 — 교사진이 함께 쓰는 찬양 모음은 로그인하면 보입니다)"
+      : songsLocal ? " (이 브라우저에만 저장됩니다 — 다른 기기에서는 «내보내기 → 가져오기» 로 옮기세요)" : "";
     root.querySelector("#subSongStat").textContent = (songs.length
       ? `찬양 모음에 ${songs.length}곡이 있습니다. 제목 칸에서 찾아 고르면 가사가 채워집니다.`
       : "가사를 적고 제목을 붙여 «저장» 해 두면, 다음부터는 제목만 골라 불러올 수 있습니다.") + where;
@@ -897,7 +900,8 @@ function openLibrary({ reload, onSaved, put }) {
       const paintSheets = () => {
         shAdd.disabled = $("[data-sheet-paste]").disabled = !shOk() || busy;
         $("[data-sheet-all]").hidden = sheets.length < 2;
-        shMsg.textContent = songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
+        shMsg.textContent = !isLoggedIn() ? "— 로그인하면 악보를 넣고 볼 수 있습니다."
+          : songsLocal ? "— 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다."
           : !cur ? "— 먼저 곡을 저장하면 넣을 수 있습니다."
           : busy ? "— 올리는 중…"
           : sheets.length ? `${sheets.length}장 · 누르면 크게 봅니다` : "— 아직 없습니다. 그림을 넣거나 끌어다 놓거나 Ctrl+V 로 붙여 넣으세요.";
@@ -975,7 +979,7 @@ function openLibrary({ reload, onSaved, put }) {
         const files = [...(e.clipboardData?.items || [])].filter((it) => it.kind === "file" && it.type.startsWith("image/")).map((it) => it.getAsFile());
         if (!files.length) return;
         e.preventDefault(); e.stopPropagation();
-        if (!shOk()) { toast(songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
+        if (!shOk()) { toast(!isLoggedIn() ? "악보는 로그인하면 넣을 수 있습니다." : songsLocal ? "악보는 찬양 모음을 서버에 저장할 때만 넣을 수 있습니다." : "먼저 곡을 저장하면 악보를 넣을 수 있습니다.", "err"); return; }
         addSheets(files);
       };
       document.addEventListener("paste", onPaste, true);
