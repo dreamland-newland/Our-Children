@@ -2490,12 +2490,20 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .lib-sh-dl:last-child { right: 3px; }   /* 로그인 전에는 ✕ 가 없어서 */
 .lib-sh-head [hidden] { display: none; }
 .sheet-view { position: fixed; inset: 0; z-index: 130; display: flex; align-items: center; justify-content: center;
-  gap: 10px; padding: 16px 16px 48px; background: rgba(8, 8, 8, .94); animation: pvIn .18s ease both; }
-.sheet-view img { max-width: min(92vw, 1100px); max-height: calc(100vh - 80px); width: auto; height: auto;
+  padding: 16px 64px 56px; background: rgba(8, 8, 8, .94); animation: pvIn .18s ease both; touch-action: pan-y pinch-zoom; }
+.sheet-view img { max-width: min(100%, 1100px); max-height: calc(100dvh - 84px); width: auto; height: auto;
   object-fit: contain; background: #fff; border-radius: 6px; }
-.sv-nav { flex: none; width: 44px; height: 64px; border: 0; border-radius: 10px; cursor: pointer;
-  background: rgba(255,255,255,.14); color: #fff; font-size: 30px; line-height: 1; }
-.sv-nav[hidden] { visibility: hidden; display: block; }
+/* 앞 · 다음 단추는 화면 양옆에 붙여 둡니다 (휴대폰에서 그림이 꽉 차도 보이게) */
+.sv-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 1; width: 44px; height: 64px;
+  border: 0; border-radius: 10px; cursor: pointer; background: rgba(255,255,255,.2); color: #fff; font-size: 30px; line-height: 1; }
+.sv-prev { left: 10px; }
+.sv-next { right: 10px; }
+.sv-nav[hidden] { display: none; }
+@media (max-width: 640px) {
+  .sheet-view { padding: 56px 8px 64px; }
+  .sv-nav { width: 40px; height: 56px; background: rgba(0,0,0,.45); }
+  .sv-prev { left: 4px; } .sv-next { right: 4px; }
+}
 .sv-cap { position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; color: #fff; font-size: 14px; }
 .sv-cap span { color: rgba(255,255,255,.65); margin: 0 8px; }
 .sv-cap a { color: rgba(255,255,255,.8); font-size: 12.5px; }

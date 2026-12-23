@@ -841,19 +841,48 @@ async function sheetBlob(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-/** 악보 한 장 내려받기 — «제목 악보 1.jpg» (서명 링크는 다른 주소라 그냥 a[download] 로는 이름이 안 붙어서 받아서 저장합니다) */
-async function saveSheet(x, title, i, total) {
-  if (!x) return;
-  const res = await fetch(x.url);
-  if (!res.ok) throw new Error("악보를 내려받지 못했습니다.");
-  const blob = await res.blob();
+//  악보 파일 — 한 번 받아 두면 다시 씁니다 (휴대폰 «공유» 는 누른 그 순간에 파일이 준비돼 있어야 해서 미리 받아 둡니다)
+const sheetFiles = new Map();     // path → File (받아 둔 것)
+const sheetLoads = new Map();     // path → Promise<File>
+const sheetName = (x, title, i, total) => {
   const ext = (/\.(\w+)(?:\?|$)/.exec(x.path) || [])[1] || "jpg";
-  const name = `${String(title || "악보").replace(/[\\/:*?"<>|]/g, " ").trim() || "악보"}${total > 1 ? ` 악보 ${i + 1}` : " 악보"}.${ext}`;
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return `${String(title || "악보").replace(/[\\/:*?"<>|]/g, " ").trim() || "악보"}${total > 1 ? ` 악보 ${i + 1}` : " 악보"}.${ext}`;
+};
+function sheetFile(x, title, i, total) {
+  if (!sheetLoads.has(x.path)) {
+    sheetLoads.set(x.path, fetch(x.url).then(async (res) => {
+      if (!res.ok) throw new Error("악보를 내려받지 못했습니다.");
+      const blob = await res.blob();
+      const f = new File([blob], sheetName(x, title, i, total), { type: blob.type || "image/jpeg" });
+      sheetFiles.set(x.path, f);
+      return f;
+    }).catch((err) => { sheetLoads.delete(x.path); throw err; }));
+  }
+  return sheetLoads.get(x.path);
 }
+const preloadSheets = (list, title) => list.forEach((x, i) => sheetFile(x, title, i, list.length).catch(() => {}));
+//  휴대폰 · 태블릿 — «공유» 창을 띄워 «이미지 저장»(사진 앱/갤러리)으로 넣게 합니다
+const isTouch = () => matchMedia("(pointer: coarse)").matches;
+
+/** 악보 내려받기 (여러 장도) — 휴대폰은 공유 창(«이미지 저장» → 사진 앱), 컴퓨터는 다운로드 폴더로 */
+async function saveSheets(picked, title, total) {
+  picked = picked.filter(Boolean);
+  if (!picked.length) return;
+  const ready = picked.map(({ x }) => sheetFiles.get(x.path));
+  if (isTouch() && ready.every(Boolean) && navigator.canShare?.({ files: ready })) {
+    try { await navigator.share({ files: ready, title: title || "악보" }); return; }
+    catch (err) { if (err?.name === "AbortError") return; }      // 닫았으면 그만, 안 되면 아래 다운로드로
+  }
+  for (const { x, i } of picked) {
+    const f = await sheetFile(x, title, i, total);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  if (isTouch()) toast("다운로드 폴더에 저장했습니다. (사진 앱에 넣으려면 그림을 길게 눌러 «이미지 저장» 을 누르세요)");
+}
+const saveSheet = (x, title, i, total) => saveSheets([x && { x, i }], title, total);
 
 /** 악보 크게 보기 — ← → 로 넘기고, ✕ · Esc · 바깥을 누르면 닫힙니다 */
 function sheetViewer(list, at, title) {
@@ -887,8 +916,18 @@ function sheetViewer(list, at, title) {
     else if (e.target.closest(".sv-next")) go(at + 1);
     else if (!e.target.closest("img, a")) off();
   });
+  //  손가락으로 옆으로 밀어서 넘기기
+  let sx = null, sy = 0;
+  el.addEventListener("touchstart", (e) => { if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; } else sx = null; }, { passive: true });
+  el.addEventListener("touchend", (e) => {
+    if (sx == null || list.length < 2) return;
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    sx = null;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.3) { e.preventDefault(); go(at + (dx < 0 ? 1 : -1)); }
+  });
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(el);
+  preloadSheets(list, title);
   go(at);
 }
 
@@ -985,7 +1024,7 @@ function openLibrary({ reload, onSaved, put }) {
         if (!shSee()) return;
         try {
           const l = await api.listSheets(cur.id);
-          if (turn === shTurn) { sheets = l; paintSheets(); }
+          if (turn === shTurn) { sheets = l; paintSheets(); if (isTouch()) preloadSheets(l, cur?.title); }
         } catch (err) { if (turn === shTurn) shMsg.textContent = "— " + err.message; }
       };
       const addSheets = async (files) => {
@@ -1006,7 +1045,7 @@ function openLibrary({ reload, onSaved, put }) {
       $("[data-sheet-file]").addEventListener("change", (e) => { addSheets(e.target.files); e.target.value = ""; });
       $("[data-sheet-all]").addEventListener("click", async (e) => {
         e.target.disabled = true;
-        try { for (let i = 0; i < sheets.length; i++) await saveSheet(sheets[i], cur?.title, i, sheets.length); }
+        try { await saveSheets(sheets.map((x, i) => ({ x, i })), cur?.title, sheets.length); }
         catch (err) { toast(err.message, "err"); }
         e.target.disabled = false;
       });
