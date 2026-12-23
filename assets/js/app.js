@@ -28,7 +28,7 @@ const ROUTES = {
   "/photos":    { title: "사진첩",     nav: "사진첩",    view: photos, staffOnly: true, group: "staff" },
   "/teachers":  { title: "교사·간사",  nav: "교사·간사", view: teachers,  group: "staff" },
   "/import":    { title: "가져오기",   nav: "가져오기",  view: importer, staffOnly: true, group: "staff" },
-  "/subtitle":  { title: "예배 자막",  nav: "자막",      view: subtitle, group: "worship" },   // 로그인 없이도 씁니다 (찬양 모음은 로그인해야 함께 쓰는 것이 보임)
+  "/subtitle":  { title: "예배 자막",  nav: "자막",      view: subtitle, staffOnly: true, group: "worship" },
   "/login":     { title: "로그인",     view: login,  guestOnly: true },
   "/signup":    { title: "회원가입",   view: signup, guestOnly: true },
   "/forgot":    { title: "아이디·비밀번호 찾기", view: forgot, guestOnly: true },
