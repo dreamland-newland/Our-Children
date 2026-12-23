@@ -2,7 +2,7 @@
 //   찬양 모음(자막 화면과 같은 것)을 휴대폰에서도 보기 편하게 — 찾기 · 악보 · 가사.
 //   고치기는 자막 화면의 «찬양 모음» 창을 그 곡으로 바로 엽니다.
 import { api } from "../data.js";
-import { esc, toast } from "../ui.js";
+import { esc, toast, modal } from "../ui.js";
 import { loadSongs, openLibrary, sheetViewer, saveSheets, preloadSheets, isTouch, titleOnly, setTitleOnly, sheetBlob, songsAreLocal } from "./subtitle.js";
 
 let query = "";
@@ -12,7 +12,6 @@ let withSheets = new Set(); // 악보가 있는 곡 id
 let loaded = false;
 let tab = "sheets";         // 곡을 열면 늘 «악보» 탭부터
 let tempoF = "all";         // 분류로 거르기: all · fast · slow · none
-let sortBy = "title";       // title(가나다) · recent(최근 부른 순)
 let plays = [];             // 부른 기록 [{worship_date, slot, song_id, title}] — 최근 것부터
 let playsErr = "";
 
@@ -36,6 +35,7 @@ export function html() {
       <p id="sgStat">${loaded ? `모두 ${songs.length}곡` : "불러오는 중…"}</p>
     </div>
     <div class="page-actions">
+      <button class="btn btn-sm" type="button" id="sgPast">🗓 지난 송리스트</button>
       <button class="btn btn-sm" type="button" id="sgNew">＋ 새 찬양</button>
     </div>
   </div>
@@ -49,10 +49,6 @@ export function html() {
         </div>
       </div>
       <div class="lib-qbar">
-        <select id="sgSort" aria-label="정렬">
-          <option value="title"${sortBy === "title" ? " selected" : ""}>가나다순</option>
-          <option value="recent"${sortBy === "recent" ? " selected" : ""}>최근 부른 순</option>
-        </select>
         <span class="sg-count" id="sgCount"></span>
         <label class="lib-only"><input type="checkbox" id="sgTitleOnly"${titleOnly() ? " checked" : ""}> 제목으로만 찾기</label>
       </div>
@@ -79,12 +75,7 @@ export function mount(root) {
     }
   };
   const paintList = () => {
-    let shown = songs.filter((x) => hit(x) && tempoHit(x));
-    if (sortBy === "recent") {
-      //  부른 곡을 최근 것부터, 안 부른 곡은 그 뒤에 원래 순서대로
-      const at = new Map(songs.map((x, i) => [x, i]));
-      shown = [...shown].sort((a, b) => String(lastOf.get(String(b.id)) || "").localeCompare(String(lastOf.get(String(a.id)) || "")) || at.get(a) - at.get(b));
-    }
+    const shown = songs.filter((x) => hit(x) && tempoHit(x));
     root.querySelectorAll("[data-tempo-f]").forEach((b) => b.classList.toggle("on", b.dataset.tempoF === tempoF));
     $("#sgStat").textContent = loaded ? `모두 ${songs.length}곡 · 🎼 악보 있는 곡 ${songs.filter((x) => withSheets.has(String(x.id))).length}곡` : "불러오는 중…";
     $("#sgCount").textContent = query || tempoF !== "all" ? `${shown.length}곡` : "";
@@ -297,7 +288,43 @@ export function mount(root) {
     const b = e.target.closest("[data-tempo-f]");
     if (b) { tempoF = b.dataset.tempoF; paintList(); }
   });
-  $("#sgSort").addEventListener("change", (e) => { sortBy = e.target.value; paintList(); });
+  $("#sgPast").addEventListener("click", () => showPast());
+
+  /** 지난 송리스트 — 예배 날짜마다 그날 부른 곡 (최근 것부터). 곡을 누르면 그 곡을 엽니다. */
+  const slotRank = (slot) => (/결단/.test(slot) ? 99 : +(/\d+/.exec(slot) || [50])[0]);
+  const showPast = () => {
+    const byDate = new Map();
+    for (const p of plays) {
+      if (!byDate.has(p.worship_date)) byDate.set(p.worship_date, []);
+      byDate.get(p.worship_date).push(p);
+    }
+    const songOf = (p) => songs.find((x) => (p.song_id ? String(x.id) === String(p.song_id) : x.title === p.title));
+    const body = playsErr ? `<div class="sg-none">${esc(playsErr)}</div>`
+      : !byDate.size ? '<div class="sg-none">아직 기록이 없습니다. 자막 PPT 를 만들면 그날 예배 날짜와 찬양이 여기에 쌓입니다.</div>'
+      : `<div class="sg-past">${[...byDate].map(([d, l]) => `
+          <section>
+            <h4>${esc(fmtDate(d, true))}</h4>
+            <ol>${l.sort((a, b) => slotRank(a.slot) - slotRank(b.slot)).map((p) => {
+              const song = songOf(p);
+              return `<li><small>${esc(p.slot)}</small>${song
+                ? `<button type="button" data-past="${esc(song.id)}">${esc(p.title)}</button>`
+                : `<span>${esc(p.title)}</span>`}</li>`;
+            }).join("")}</ol>
+          </section>`).join("")}</div>`;
+    const close = modal({
+      title: "지난 송리스트", body,
+      onMount(el) {
+        el.addEventListener("click", (e) => {
+          const b = e.target.closest("[data-past]");
+          if (!b) return;
+          close();
+          tempoF = "all"; query = ""; $("#sgQ").value = "";
+          open(b.dataset.past);
+          list.querySelector("button.on")?.scrollIntoView({ block: "nearest" });
+        });
+      },
+    });
+  };
 
   //  휴대폰처럼 Ctrl+V 가 없는 곳에서는 단추로
   const pasteButton = async () => {

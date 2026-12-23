@@ -2599,7 +2599,15 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sg-chips button, .sg-tempo-seg button { border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
   font: inherit; font-size: 12.5px; padding: 4px 10px; border-radius: 99px; cursor: pointer; }
 .sg-chips button.on { background: var(--text-primary); border-color: var(--text-primary); color: var(--surface); font-weight: 600; }
-#sgSort { width: auto; padding: 4px 8px; font-size: 12.5px; }
+.sg-past section { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.sg-past section:first-child { padding-top: 0; }
+.sg-past section:last-child { border-bottom: 0; }
+.sg-past h4 { margin: 0 0 6px; font-size: 15px; }
+.sg-past ol { list-style: none; margin: 0; padding: 0; }
+.sg-past li { display: flex; align-items: baseline; gap: 10px; padding: 4px 0; font-size: 14.5px; }
+.sg-past li small { flex: none; width: 64px; color: var(--text-muted); font-size: 12.5px; }
+.sg-past li button { border: 0; background: none; padding: 0; font: inherit; color: var(--series-1); cursor: pointer; text-align: left; }
+.sg-past li button:hover { text-decoration: underline; }
 .sg-last { flex: none; font-size: 11.5px; color: var(--text-muted); }
 .sg-tempo { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 99px; }
 .sg-tempo.fast { background: #ffe9d6; color: #b4530b; }
