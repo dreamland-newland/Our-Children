@@ -57,7 +57,8 @@ export function textEm(s) {
 
 export const LYRIC_LINE_EM = 23;         // 가사 한 줄에 들어가는 글자 수(어림)
 const AD_LINE_EM = 27;                   // 광고 한 줄에 들어가는 글자 수(어림)
-const AD_MAX_LINES = 8;                  // 광고 한 장에 들어가는 줄 수(어림)
+const AD_MAX_LINES = 8;                  // 광고 한 장에 들어가는 줄 수(어림) — 제목(36pt) 줄로 셌을 때
+const AD_BODY = 0.83;                    // 내용(흰 글씨)은 제목의 83% 크기(30pt)라 한 줄이 그만큼 덜 차지합니다 (fillAds 와 맞춤)
 
 /**
  * 광고: 항목마다 첫 줄이 제목(주황색 ◆), 나머지 줄이 내용입니다.
@@ -84,18 +85,21 @@ export function splitAds(text) {
       cur.lines.push({ head: false, text: /^[\s\-–—•·*※(（]/.test(line) ? line : `- ${line}` });
     }
   }
-  // 제목(36pt)은 한 줄에 27자 남짓, 내용(34pt)은 29자 남짓 들어갑니다
-  const rowsOf = (l) => Math.max(1, Math.ceil(textEm(l.text) / (l.head ? AD_LINE_EM + 0.5 : AD_LINE_EM + 5)));
+  // 제목(36pt)은 한 줄에 27자 남짓, 내용(30pt)은 32자 남짓 들어갑니다.
+  // 높이는 제목 줄을 1 로 셉니다 — 내용 줄(빈 줄 포함)은 글자가 작아서 0.83
+  const rowsOf = (l) => l.head
+    ? Math.max(1, Math.ceil(textEm(l.text) / (AD_LINE_EM + 0.5)))
+    : Math.max(1, Math.ceil(textEm(l.text) / (AD_LINE_EM + 5))) * AD_BODY;
   const slides = [];
   let page = null, used = 0;
   const newPage = () => { page = []; used = 0; slides.push(page); };
   for (const it of items) {
     const need = it.lines.reduce((a, l) => a + rowsOf(l), 0);
-    if (!page || it.breakBefore || (used && used + 1 + need > AD_MAX_LINES)) newPage();
-    else if (used) { page.push({ head: false, text: "" }); used += 1; }
+    if (!page || it.breakBefore || (used && used + AD_BODY + need > AD_MAX_LINES + 0.01)) newPage();
+    else if (used) { page.push({ head: false, text: "" }); used += AD_BODY; }
     for (const l of it.lines) {
       // 항목 하나가 한 장보다 길면 줄 단위로 다음 장에 이어 씁니다
-      if (used && used + rowsOf(l) > AD_MAX_LINES) newPage();
+      if (used && used + rowsOf(l) > AD_MAX_LINES + 0.01) newPage();
       page.push(l); used += rowsOf(l);
     }
   }
