@@ -449,6 +449,17 @@ const supabaseAdapter = {
     try { const l = await this.listSheets(id); if (l.length) await sb.storage.from(SHEET_BUCKET).remove(l.map((x) => x.path)); }
     catch { /* 넘어갑니다 */ }
   },
+  /** 악보가 하나라도 있는 곡 id 들 (저장소의 폴더 이름) */
+  async sheetSongIds() {
+    const ids = new Set();
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await sb.storage.from(SHEET_BUCKET).list("", { limit: 1000, offset });
+      if (error) throw new Error(translate(error.message));
+      (data || []).forEach((f) => { if (!f.id && f.name && !f.name.startsWith(".")) ids.add(f.name); });   // 폴더는 id 가 없습니다
+      if (!data || data.length < 1000) break;
+    }
+    return ids;
+  },
   /** 한 곡의 악보 — 올린 순서대로 [{ path, url }] */
   async listSheets(songId) {
     const { data, error } = await sb.storage.from(SHEET_BUCKET)
@@ -1030,6 +1041,9 @@ const demoAdapter = {
     if (demo.sheets) delete demo.sheets[id];
     this.persist();
   },
+  async sheetSongIds() {
+    return new Set(Object.entries(demo.sheets || {}).filter(([, l]) => l.length).map(([k]) => k));
+  },
   async listSheets(songId) {
     return ((demo.sheets || {})[songId] || []).map((x) => ({ ...x }));
   },
@@ -1484,6 +1498,7 @@ export const api = {
   saveSong: (o) => adapter.saveSong(o),
   deleteSong: (id) => adapter.deleteSong(id),
   listSheets: (id) => adapter.listSheets(id),
+  sheetSongIds: () => adapter.sheetSongIds().catch(() => new Set()),
   addSheet: (id, blob) => adapter.addSheet(id, blob),
   removeSheet: (path) => adapter.removeSheet(path),
 

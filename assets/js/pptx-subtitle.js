@@ -304,6 +304,24 @@ async function textSlides(deck, section) {
   return out;
 }
 
+/** 글도 그림도 영상도 없는 장인가 (구역 끝의 까만 장) */
+const isBlank = (xml) => !hasText(xml) && !/<p:pic\b|<p:graphicFrame\b|<p:oleObj\b|<a:videoFile\b|<p14:media\b/.test(xml);
+/** 모든 구역의 맨 끝이 빈 장이 되게 합니다. 본보기는 다른 구역 끝에 있는 빈 장. */
+async function endWithBlank(deck) {
+  let proto = null, protoXml = "";
+  for (const sec of deck.sections) {
+    const last = deck.slidesOf(sec).at(-1);
+    const xml = last && await deck.read(last.path);
+    if (xml && isBlank(xml)) { proto = last; protoXml = xml; break; }
+  }
+  if (!proto) return;                          // 빈 장이 하나도 없는 틀이면 그대로 둡니다
+  for (const sec of deck.sections) {
+    const last = deck.slidesOf(sec).at(-1);
+    if (!last || isBlank(await deck.read(last.path))) continue;
+    await deck.insertAfter(last, sec, proto, protoXml);
+  }
+}
+
 /** 첫 글 있는 장 ~ 마지막 글 있는 장 (사이에 낀 빈 장 포함) */
 function spanOf(deck, section, picked) {
   const all = deck.slidesOf(section);
@@ -453,6 +471,9 @@ export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) 
     async (sec) => { await fillSermon(deck, sec, sermon); return 1; });
 
   await lyric("결단 찬양", ["결단찬양"], input.closing);
+
+  //  구역마다 맨 끝에는 아무것도 없는 (까만) 장 — 없으면 하나 붙입니다
+  await endWithBlank(deck);
 
   //  체크를 끈 구역은 장까지 통째로 뺍니다
   const omitted = [];

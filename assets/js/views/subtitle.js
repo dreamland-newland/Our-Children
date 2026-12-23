@@ -41,6 +41,12 @@ function loadForm() {
   } catch { /* 깨진 값은 버립니다 */ }
   return form;
 }
+/** 찬양 화면에서 «이번 주 칸에 넣기» — 자막 화면을 열지 않았어도 적던 내용에 넣어 둡니다 */
+function putIntoWeek(key, song) {
+  const f = loadForm();
+  f[key + "Title"] = song.title; f[key] = song.lyrics;
+  saveForm();
+}
 const saveForm = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(form)); } catch { /* 꽉 찼으면 넘어갑니다 */ } };
 
 //  찬양 모음 — 저장해 둔 가사. 이 화면에 들어올 때 서버에서 불러옵니다.
@@ -49,6 +55,13 @@ const saveForm = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify(for
 const LOCAL_SONGS = "kkumttang.songs";
 let songs = [];
 let songsLocal = false;     // true = 지금은 이 브라우저에만 저장하는 중
+/** «제목으로만 찾기» — 찬양 모음 창과 찬양 화면이 함께 기억합니다 */
+const TITLE_ONLY = "kkumttang.songs.titleOnly";
+export const titleOnly = () => localStorage.getItem(TITLE_ONLY) === "1";
+export const setTitleOnly = (on) => { try { localStorage.setItem(TITLE_ONLY, on ? "1" : "0"); } catch { /* 넘어갑니다 */ } };
+/** 찬양 화면(songs.js)에서 씁니다 — 모음을 다시 불러와 돌려줍니다 */
+export async function loadSongs() { songs = await store.list(); return songs; }
+export const songsAreLocal = () => songsLocal;
 const songByTitle = (t) => songs.find((x) => x.title === String(t || "").trim());
 const readLocal = () => {
   try { const l = JSON.parse(localStorage.getItem(LOCAL_SONGS) || "[]"); return Array.isArray(l) ? l : []; }
@@ -335,14 +348,14 @@ export function html() {
     </section>
 
     <section class="card card-pad">
-      <h2 class="sub-h">광고</h2>
+      <div class="sub-h-row">
+        <h2 class="sub-h">광고</h2>
+        <button class="btn btn-sm" type="button" id="subBday" title="예배 날짜가 있는 달의 생일자를 광고 맨 끝 장에 넣습니다">🎂 생일자 넣기</button>
+      </div>
       <div class="field">
         <textarea id="sub-ads" data-k="ads" rows="12" spellcheck="false" aria-label="광고"
           placeholder="1. 광고 제목&#10;자세한 내용&#10;자세한 내용&#10;2. 다음 광고 제목">${esc(f.ads)}</textarea>
-        <div class="sub-ads-bar">
-          <span class="hint" data-note="ads">${adsNote(f.ads)}</span>
-          <button class="btn btn-sm" type="button" id="subBday" title="예배 날짜가 있는 달의 생일자를 광고 맨 끝 장에 넣습니다">🎂 생일자 넣기</button>
-        </div>
+        <span class="hint" data-note="ads">${adsNote(f.ads)}</span>
         <span class="hint">받은 광고를 그대로 붙여 넣으세요. <b>1. 2. 3.</b> 처럼 번호로 시작하는 줄(또는 ◆ 줄, 빈 줄 다음 줄)이 제목(주황색 ◆)이 되고,
           그 아래 줄들은 내용이 됩니다. 한 장이 차면 알아서 다음 장으로 넘기며, 직접 넘기려면 <code>---</code> 만 적은 줄을 넣으세요.</span>
       </div>
@@ -860,12 +873,12 @@ function sheetFile(x, title, i, total) {
   }
   return sheetLoads.get(x.path);
 }
-const preloadSheets = (list, title) => list.forEach((x, i) => sheetFile(x, title, i, list.length).catch(() => {}));
+export const preloadSheets = (list, title) => list.forEach((x, i) => sheetFile(x, title, i, list.length).catch(() => {}));
 //  휴대폰 · 태블릿 — «공유» 창을 띄워 «이미지 저장»(사진 앱/갤러리)으로 넣게 합니다
-const isTouch = () => matchMedia("(pointer: coarse)").matches;
+export const isTouch = () => matchMedia("(pointer: coarse)").matches;
 
 /** 악보 내려받기 (여러 장도) — 휴대폰은 공유 창(«이미지 저장» → 사진 앱), 컴퓨터는 다운로드 폴더로 */
-async function saveSheets(picked, title, total) {
+export async function saveSheets(picked, title, total) {
   picked = picked.filter(Boolean);
   if (!picked.length) return;
   const ready = picked.map(({ x }) => sheetFiles.get(x.path));
@@ -885,7 +898,7 @@ async function saveSheets(picked, title, total) {
 const saveSheet = (x, title, i, total) => saveSheets([x && { x, i }], title, total);
 
 /** 악보 크게 보기 — ← → 로 넘기고, ✕ · Esc · 바깥을 누르면 닫힙니다 */
-function sheetViewer(list, at, title) {
+export function sheetViewer(list, at, title) {
   if (!list.length) return;
   const el = document.createElement("div");
   el.className = "sheet-view";
@@ -933,14 +946,17 @@ function sheetViewer(list, at, title) {
 
 // ── 찬양 모음 창 ─────────────────────────────────────────
 //  왼쪽: 찾기 + 곡 목록 / 오른쪽: 고른 곡의 제목·가사 (고쳐서 저장 · 삭제 · 이번 주 칸에 넣기)
-function openLibrary({ reload, onSaved, put }) {
+export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, startId = null, onClose }) {
   let cur = null;           // 고른 곡 (null = 새 곡)
   let query = "";
   const body = `
     <div class="lib">
       <div class="lib-side">
         <input type="search" class="lib-q" placeholder="제목·가사로 찾기" aria-label="찬양 찾기">
-        <div class="lib-count"></div>
+        <div class="lib-qbar">
+          <span class="lib-count"></span>
+          <label class="lib-only"><input type="checkbox" class="lib-titleonly"${titleOnly() ? " checked" : ""}> 제목으로만 찾기</label>
+        </div>
         <ul class="lib-list" role="listbox" aria-label="찬양 목록"></ul>
         <button class="btn btn-sm" type="button" data-new>＋ 새 찬양</button>
       </div>
@@ -972,7 +988,7 @@ function openLibrary({ reload, onSaved, put }) {
       </div>
     </div>`;
   modal({
-    title: "찬양 모음", wide: true, xOnly: true, body,
+    title: "찬양 모음", wide: true, xOnly: true, body, onClose,
     onMount(box) {
       box.closest(".modal")?.classList.add("lib-modal");
       const $ = (s) => box.querySelector(s);
@@ -981,7 +997,7 @@ function openLibrary({ reload, onSaved, put }) {
       const hit = (x) => {
         if (!query) return true;
         const q = squashName(query).toLowerCase();
-        return squashName(x.title).toLowerCase().includes(q) || squashName(x.lyrics).toLowerCase().includes(q);
+        return squashName(x.title).toLowerCase().includes(q) || (!titleOnly() && squashName(x.lyrics).toLowerCase().includes(q));
       };
       const paintList = () => {
         const shown = songs.filter(hit);
@@ -1118,6 +1134,7 @@ function openLibrary({ reload, onSaved, put }) {
         show(songs.find((x) => String(x.id) === li.dataset.id) || null);
       });
       list.addEventListener("keydown", (e) => { if (e.key === "Enter") e.target.closest("li[data-id]")?.click(); });
+      $(".lib-titleonly").addEventListener("change", (e) => { setTitleOnly(e.target.checked); paintList(); });
       $(".lib-q").addEventListener("input", (e) => { query = e.target.value.trim(); paintList(); });
       lyrics.addEventListener("input", paintNote);
       title.addEventListener("input", paintNote);
@@ -1159,8 +1176,10 @@ function openLibrary({ reload, onSaved, put }) {
         toast(`«${title.value.trim() || "제목 없음"}» 을(를) ${songList().find(([k]) => k === key)?.[1]} 칸에 넣었습니다.`);
       });
 
-      show(null);
-      $(".lib-q").focus();
+      const first = startId != null && songs.find((x) => String(x.id) === String(startId));
+      show(first || null);
+      if (first) list.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
+      else $(".lib-q").focus();
     },
   });
 }
