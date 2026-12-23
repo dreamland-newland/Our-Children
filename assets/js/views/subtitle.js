@@ -787,7 +787,7 @@ function openLibrary({ reload, onSaved, put }) {
       </div>
     </div>`;
   modal({
-    title: "찬양 모음", wide: true, body,
+    title: "찬양 모음", wide: true, xOnly: true, body,
     onMount(box) {
       box.closest(".modal")?.classList.add("lib-modal");
       const $ = (s) => box.querySelector(s);
@@ -873,14 +873,37 @@ function openLibrary({ reload, onSaved, put }) {
 }
 
 /**
- * 교적부(선생님·학생)에 같은 이름이 없으면, 글자 수가 같고 한 글자만 다른 이름을 찾아 줍니다.
- * 그런 이름이 딱 하나일 때만 바꿉니다 (둘 이상이면 어느 쪽인지 모르니 읽은 그대로 둡니다).
+ * 교적부(선생님·학생)에 같은 이름이 없으면, 글자 수가 같고 비슷한 이름을 찾아 줍니다.
+ * 글자를 자모(ㅊ·ㅣ·ㅇ·ㅝ·ㄴ)로 나눠 몇 개가 다른지 셉니다 — «최시워»와 «최시원»은 받침 ㄴ 하나 차이(1),
+ * «최시우»는 ㅝ·ㅜ 차이(1)지만 «최시웅»은 2. 가장 가까운 이름이 딱 하나일 때만 바꿉니다.
  */
 function nearName(name) {
-  const all = [...new Set([...state.teachers, ...state.students].map((p) => String(p?.name || "").trim()).filter(Boolean))];
+  name = String(name || "").replace(/\s+/g, "");
+  const all = [...new Set([...state.teachers, ...state.students].map((p) => String(p?.name || "").replace(/\s+/g, "")).filter(Boolean))];
   if (!name || all.includes(name)) return name;
-  const near = all.filter((n) => n.length === name.length && [...n].filter((ch, i) => ch !== name[i]).length === 1);
-  return near.length === 1 ? near[0] : name;
+  const scored = all
+    .filter((n) => n.length === name.length)
+    .map((n) => ({ n, d: jamoDiff(n, name) }))
+    .filter((x) => x.d <= 2 && [...x.n].filter((ch, i) => ch !== name[i]).length === 1);
+  if (!scored.length) return name;
+  const best = Math.min(...scored.map((x) => x.d));
+  const top = scored.filter((x) => x.d === best);
+  return top.length === 1 ? top[0].n : name;
+}
+
+/** 두 이름(글자 수가 같은)에서 서로 다른 자모 개수 */
+function jamoDiff(a, b) {
+  const parts = (ch) => {
+    const c = ch.charCodeAt(0) - 0xac00;
+    if (c < 0 || c > 11171) return [ch, "", ""];
+    return [Math.floor(c / 588), Math.floor((c % 588) / 28), c % 28];
+  };
+  let d = 0;
+  for (let i = 0; i < a.length; i++) {
+    const x = parts(a[i]), y = parts(b[i]);
+    for (let k = 0; k < 3; k++) if (x[k] !== y[k]) d++;
+  }
+  return d;
 }
 
 /** 261213.pptx — 예배 날짜로 지은 파일 이름 */

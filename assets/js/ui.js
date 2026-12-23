@@ -206,7 +206,7 @@ function slimScroll(box) {
 }
 
 /** 모달 열기. body 는 HTML 문자열 또는 Element. 반환: close() */
-export function modal({ title, body, footer, narrow = false, slim = false, wide = false, bare = false, onMount }) {
+export function modal({ title, body, footer, narrow = false, slim = false, wide = false, bare = false, xOnly = false, onMount }) {
   const root = document.getElementById("modalRoot");
   const overlay = h("div", { class: "overlay" });
   const box = h("div", { class: "modal" + (narrow ? " narrow" : "") + (slim ? " slim" : "")
@@ -234,9 +234,10 @@ export function modal({ title, body, footer, narrow = false, slim = false, wide 
     overlay.remove(); document.removeEventListener("keydown", onKey);
     requestAnimationFrame(liftToast);          // 창이 닫히면 알림쪽지를 제자리로
   };
-  const onKey = (e) => { if (e.key === "Escape") close(); };
+  // xOnly: ✕ 를 눌러야만 닫힙니다 (바깥 누르기 · Esc 로는 안 닫힘 — 고치던 것이 날아가지 않게)
+  const onKey = (e) => { if (e.key === "Escape" && !xOnly) close(); };
   document.addEventListener("keydown", onKey);
-  overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+  overlay.addEventListener("click", (e) => { if (e.target === overlay && !xOnly) close(); });
   box.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", close));
   onMount?.(box, close);
   return close;
