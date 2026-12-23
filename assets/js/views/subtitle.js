@@ -71,10 +71,13 @@ const writeLocal = (list) => localStorage.setItem(LOCAL_SONGS, JSON.stringify(li
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : `s${Date.now()}${Math.random()}`);
 //  로그인하지 않은 사람도 함께 쓰는 찬양 모음·악보를 볼 수 있지만(14_songs_public.sql), 고치는 것은 교사진만
 const mustLogin = () => { if (!isLoggedIn() && !songsLocal) throw new Error("찬양 모음을 저장·고치·지우려면 로그인해 주세요."); };
+/** 곡 순서 — 한글 제목을 가나다순으로 먼저, 영어 등 한글로 시작하지 않는 제목은 맨 아래에 */
+const startsKo = (t) => /^[\s\p{P}\p{S}\d]*[\uac00-\ud7a3\u3131-\u318e]/u.test(String(t || ""));
+const byTitle = (a, b) => (startsKo(b.title) - startsKo(a.title)) || String(a.title).localeCompare(String(b.title), "ko");
 const store = {
   async list() {
-    try { const l = await api.listSongs(); songsLocal = false; return l; }
-    catch { songsLocal = true; return readLocal().sort((a, b) => a.title.localeCompare(b.title, "ko")); }
+    try { const l = await api.listSongs(); songsLocal = false; return l.sort(byTitle); }
+    catch { songsLocal = true; return readLocal().sort(byTitle); }
   },
   async save({ title, lyrics }) {
     mustLogin();
