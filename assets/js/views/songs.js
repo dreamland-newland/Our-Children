@@ -440,7 +440,7 @@ export function mount(root) {
       indexPlays(); paintList(); paintMain();
     };
     const close = modal({
-      title: "지난 송리스트", body: '<div data-past-host></div>',
+      title: "지난 송리스트", xOnly: true, body: '<div data-past-host></div>',
       onMount(el) {
         host = el.querySelector("[data-past-host]");
         paint();
