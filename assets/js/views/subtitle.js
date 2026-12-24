@@ -26,6 +26,7 @@ const blank = () => ({
   song1Title: "", song2Title: "", song3Title: "", closingTitle: "",
   prayerName: "", prayerRole: ROLES[0],
   leader: "",               // 찬양 인도자 (지난 송리스트에 남깁니다)
+  secTitles: false,         // PPT 의 «찬양 N» 구역 이름을 곡 제목으로 바꿉니다
   ads: "", sermonTitle: "", sermonPassage: "",
   omit: [],                 // 체크를 끈 구역 (빼고 내려받습니다) — 띄어쓰기를 뺀 이름
   order: [],                // 구역 순서를 바꿨을 때의 순서 (비어 있으면 틀 파일 순서)
@@ -310,6 +311,8 @@ export function html() {
         </label>
         <datalist id="subLeaders">${leaderNames().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
         <span class="sub-gap"></span>
+        <label class="sub-per sub-sectitle" title="PPT 의 «찬양 1 · 찬양 2 …» 구역 이름을 그 곡의 제목으로 바꿔 내려받습니다">
+          <input type="checkbox" id="subSecTitles"${f.secTitles ? " checked" : ""}> 구역 이름을 찬양 제목으로</label>
         <label class="sub-per">한 장에
           <select id="sub-per" data-k="perSlide">
             ${[1, 2, 3, 4].map((n) => `<option value="${n}"${+f.perSlide === n ? " selected" : ""}>${n}줄</option>`).join("")}
@@ -611,6 +614,8 @@ export function mount(root, rerender = () => {}) {
     el.addEventListener("input", on);
     el.addEventListener("change", on);
   });
+
+  root.querySelector("#subSecTitles").addEventListener("change", (e) => { f.secTitles = e.target.checked; saveForm(); });
 
   // 생일자 넣기 — 예배 날짜의 달
   root.querySelector("#subBday").addEventListener("click", () => {
@@ -1391,6 +1396,9 @@ async function make(f, target = null) {
     prayer: { name: f.prayerName, role: f.prayerRole },
     ads: f.ads,
     sermon: { title: f.sermonTitle, passage: f.sermonPassage },
+    //  «찬양 N» 구역 → 그 곡 제목 (가사를 넣은 곡만)
+    sectionNames: f.secTitles ? Object.fromEntries(praiseKeys().map((k, i) => [`찬양${i + 1}`,
+      String(f[k] || "").trim() ? String(f[k + "Title"] || "").trim() : ""])) : {},
   });
   await recordPlays(f);
 

@@ -493,6 +493,16 @@ export async function buildSubtitle(JSZip, data, input, { type = "blob" } = {}) 
     deck.sections = arranged;
   }
 
+  //  구역 이름을 곡 제목으로 — «찬양 1» → «나는 보기 원하네» (순서 맞추기 · 빼기는 원래 이름으로 끝낸 뒤에)
+  const rename = input.sectionNames || {};
+  for (const sec of deck.sections) {
+    const t = String(rename[norm(sec.name)] || "").trim();
+    if (!t) continue;
+    sec.name = t;
+    const v = xmlEsc(t).replace(/"/g, "&quot;");
+    sec.attrs = /\bname="[^"]*"/.test(sec.attrs) ? sec.attrs.replace(/\bname="[^"]*"/, () => `name="${v}"`) : ` name="${v}"` + sec.attrs;
+  }
+
   return { file: await deck.save(type), done, skipped, omitted, total: deck.slides.length };
 }
 

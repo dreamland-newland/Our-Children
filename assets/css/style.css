@@ -2338,13 +2338,15 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 /* ── 예배 자막 만들기 ──────────────────────────────────── */
 .sub-wrap { display: grid; gap: 16px; }
 .sub-h { font-size: 15px; margin: 0 0 12px; }
-.sub-h-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.sub-h-row .sub-h { margin: 0; }
+.sub-h-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+.sub-h-row .sub-h { margin: 0; white-space: nowrap; }
 .sub-h-row .sub-gap { flex: 1; }
 .sub-leader { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
 .sub-leader input { width: 150px; padding: 4px 8px; font-size: 13px; }
 .sub-per { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
 .sub-per select { width: auto; padding: 4px 8px; font-size: 12.5px; }
+.sub-sectitle { cursor: pointer; margin-right: 6px; }
+.sub-sectitle input { width: auto; margin: 0; }
 .sub-wrap textarea { line-height: 1.55; }
 .sub-song { display: flex; gap: 6px; align-items: center; }
 .sub-song input { flex: 1; min-width: 0; }
