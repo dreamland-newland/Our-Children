@@ -170,6 +170,8 @@ export const TEACHER_PHOTO_BUCKET = "teacher-photos";
 /** 찬양 모음의 악보 그림 — «곡 id/올린시각.jpg» (13_song_sheets.sql) */
 export const SHEET_BUCKET = "song-sheets";
 let songCols = "id,title,lyrics,updated_at,tempo";
+let playCols = "worship_date,slot,song_id,title,leader";
+const SQL16 = "인도자 칸이 아직 없습니다. 관리자가 Supabase SQL Editor 에서 supabase/16_song_plays_leader.sql 을 한 번 실행해 주세요.";
 const SQL15 = "분류 · 부른 기록이 아직 켜지지 않았습니다. 관리자가 Supabase SQL Editor 에서 supabase/15_song_tempo_plays.sql 을 한 번 실행해 주세요.";
 const sheetExt = (blob) => ({ "image/png": "png", "image/webp": "webp" })[blob?.type] || "jpg";
 /** 프라이버시 모드에서 비로그인 방문자에게 학생 민감정보를 가리는 중인가 */
@@ -458,21 +460,32 @@ const supabaseAdapter = {
   async listPlays() {
     const all = [];
     for (let from = 0; ; from += 1000) {
-      const { data, error } = await sb.from("song_plays").select("worship_date,slot,song_id,title")
+      //  인도자(leader) 칸은 16_song_plays_leader.sql 을 돌린 뒤에 생깁니다 — 없으면 빼고 다시 받습니다
+      let { data, error } = await sb.from("song_plays").select(playCols)
         .order("worship_date", { ascending: false }).range(from, from + 999);
+      if (error && playCols.includes("leader") && /leader/i.test(error.message)) {
+        playCols = "worship_date,slot,song_id,title";
+        ({ data, error } = await sb.from("song_plays").select(playCols).order("worship_date", { ascending: false }).range(from, from + 999));
+      }
       if (error) throw new Error(/song_plays/i.test(error.message) ? SQL15 : translate(error.message));
       all.push(...(data || []));
       if (!data || data.length < 1000) break;
     }
     return all;
   },
-  /** 그날 기록을 새로 씁니다 (같은 날짜로 다시 만들면 덮어씀) */
-  async savePlays(date, rows) {
+  /** 그날 기록을 새로 씁니다 (같은 날짜로 다시 만들면 덮어씀).
+   *  leader 를 주지 않으면(자막 PPT 를 만들 때) 그날 적어 둔 인도자를 그대로 둡니다. */
+  async savePlays(date, rows, leader) {
+    if (leader === undefined && playCols.includes("leader")) {
+      const old = await sb.from("song_plays").select("leader").eq("worship_date", date).not("leader", "is", null).limit(1);
+      leader = old.error ? undefined : old.data?.[0]?.leader ?? undefined;
+    }
     const del = await sb.from("song_plays").delete().eq("worship_date", date);
     if (del.error) throw new Error(/song_plays/i.test(del.error.message) ? SQL15 : translate(del.error.message));
     if (!rows.length) return;
-    const { error } = await sb.from("song_plays").insert(rows.map((r) => ({ worship_date: date, ...r })));
-    if (error) throw new Error(translate(error.message));
+    const withLeader = leader !== undefined && leader !== null && leader !== "";
+    const { error } = await sb.from("song_plays").insert(rows.map((r) => ({ worship_date: date, ...r, ...(withLeader ? { leader } : {}) })));
+    if (error) throw new Error(/leader/i.test(error.message) ? SQL16 : translate(error.message));
   },
   async deleteSong(id) {
     const { error } = await sb.from("songs").delete().eq("id", id);
@@ -1075,8 +1088,10 @@ const demoAdapter = {
   async listPlays() {
     return [...(demo.plays || [])].sort((a, b) => String(b.worship_date).localeCompare(String(a.worship_date)));
   },
-  async savePlays(date, rows) {
-    demo.plays = (demo.plays || []).filter((x) => x.worship_date !== date).concat(rows.map((r) => ({ worship_date: date, ...r })));
+  async savePlays(date, rows, leader) {
+    if (leader === undefined) leader = (demo.plays || []).find((x) => x.worship_date === date && x.leader)?.leader;
+    demo.plays = (demo.plays || []).filter((x) => x.worship_date !== date)
+      .concat(rows.map((r) => ({ worship_date: date, ...r, ...(leader ? { leader } : {}) })));
     this.persist();
   },
   async deleteSong(id) {
@@ -1544,7 +1559,7 @@ export const api = {
   sheetSongIds: () => adapter.sheetSongIds().catch(() => new Set()),
   setSongTempo: (id, t) => adapter.setSongTempo(id, t),
   listPlays: () => adapter.listPlays(),
-  savePlays: (date, rows) => adapter.savePlays(date, rows),
+  savePlays: (date, rows, leader) => adapter.savePlays(date, rows, leader),
   addSheet: (id, blob) => adapter.addSheet(id, blob),
   removeSheet: (path) => adapter.removeSheet(path),
 

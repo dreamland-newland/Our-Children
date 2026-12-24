@@ -2608,6 +2608,7 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .s-box { min-width: 0; }
 .s-box > input { width: 100%; }
 .sg-past-top .btn { flex: none; }
+.sg-past-top select { flex: none; width: auto; padding: 6px 8px; font-size: 13px; }
 .sg-past li.hit { background: var(--series-1-soft); border-radius: 6px; margin: 0 -6px; padding-left: 6px; padding-right: 6px; }
 .sg-plabel { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: start; gap: 10px; font-size: 13.5px; color: var(--text-secondary); }
 .sg-plabel > span { padding-top: 8px; }
@@ -2630,6 +2631,9 @@ html:has(body.att-page), body.att-page { overscroll-behavior-y: contain; }
 .sg-cal-f { margin-top: 6px; font-size: 11.5px; color: var(--text-muted); }
 .sg-past-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .sg-past-h h4 { margin: 0 !important; }
+.sg-leader { font-weight: 500; font-size: 13px; color: var(--text-secondary); }
+.sg-pleader > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sg-pleader select, .sg-pleader input { width: 100%; min-width: 0; }
 .sg-pform { display: flex; flex-direction: column; gap: 10px; }
 .sg-pform label { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 10px;
   font-size: 13.5px; color: var(--text-secondary); white-space: nowrap; }
