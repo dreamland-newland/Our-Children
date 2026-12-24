@@ -322,6 +322,7 @@ export function mount(root) {
     .map((t) => `${t.name}${t.role ? " " + (CALL[t.role] || t.role) : ""}`)
     .filter((v, i, a) => a.indexOf(v) === i);
   const leaderOf = (l) => l.find((p) => p.leader)?.leader || "";
+  const noteOf = (l) => l.find((p) => p.note)?.note || "";
   const slotsOf = (n) => [...Array.from({ length: n }, (_, i) => `찬양 ${i + 1}`), "결단 찬양"];
 
   const showPast = () => {
@@ -337,7 +338,7 @@ export function mount(root) {
     };
     const listHtml = () => playsErr ? `<div class="sg-none">${esc(playsErr)}</div>` : `
       <div class="sg-past-top">
-        <div class="s-box"><input type="search" data-pq placeholder="날짜 · 찬양 제목 · 가사 · 인도자로 찾기 (예: 12/20, 은혜)" value="${esc(pastQ)}" aria-label="지난 송리스트 찾기"></div>
+        <div class="s-box"><input type="search" data-pq placeholder="날짜 · 찬양 제목 · 가사 · 인도자 · 설명으로 찾기 (예: 12/20, 은혜)" value="${esc(pastQ)}" aria-label="지난 송리스트 찾기"></div>
         <select data-psort aria-label="순서">
           <option value="new"${pastOld ? "" : " selected"}>최신순</option>
           <option value="old"${pastOld ? " selected" : ""}>오래된순</option>
@@ -353,7 +354,7 @@ export function mount(root) {
       const dates = [...byDate].sort(([a], [b]) => (pastOld ? a.localeCompare(b) : b.localeCompare(a)));
       for (const [d, l] of dates) {
         if (!q) { shown.push([d, l, null]); continue; }
-        if (dateKeys(d).some((k) => squash(k).includes(q)) || squash(leaderOf(l)).includes(q)) { shown.push([d, l, null]); continue; }
+        if (dateKeys(d).some((k) => squash(k).includes(q)) || squash(leaderOf(l)).includes(q) || squash(noteOf(l)).includes(q)) { shown.push([d, l, null]); continue; }
         //  제목 · 가사로 맞는 곡이 있는 날만, 맞는 곡에 표시
         const hits = new Set(l.filter((p) => squash(p.title).includes(q) || squash(songOfPlay(p)?.lyrics).includes(q)));
         if (hits.size) shown.push([d, l, hits]);
@@ -363,6 +364,7 @@ export function mount(root) {
           <section>
             <div class="sg-past-h"><h4>${esc(fmtDate(d, true, true))}${leaderOf(l) ? ` <span class="sg-leader">· 인도 ${esc(leaderOf(l))}</span>` : ""}</h4>
               <button class="btn btn-sm" type="button" data-edit-date="${esc(d)}">고치기</button></div>
+            ${noteOf(l) ? `<p class="sg-note">${esc(noteOf(l))}</p>` : ""}
             <ol>${l.map((p) => {
               const song = songOfPlay(p);
               return `<li${hits?.has(p) ? ' class="hit"' : ""}><small>${esc(p.slot)}</small>${song
@@ -400,6 +402,10 @@ export function mount(root) {
                 </select>
                 <input type="text" data-plead-text placeholder="인도자 이름" value="${custom ? esc(cur) : ""}"${custom ? "" : " hidden"}>
               </div>
+            </div>
+            <div class="sg-plabel sg-pnote">
+              <span>설명</span>
+              <textarea data-pnote rows="2" placeholder="예: 성탄 예배, 수련회 둘째 날, 특송 있음 (비워 두어도 됩니다)">${esc(keep ? keep.note : noteOf(old))}</textarea>
             </div>`;
           })()}
           ${slotsOf(nPraise).map((sl) => `${sl === "결단 찬양" ? `<button class="btn btn-sm sg-padd" type="button" data-padd>＋ 찬양 추가 (찬양 ${nPraise + 1})</button>` : ""}
@@ -423,6 +429,7 @@ export function mount(root) {
       const o = { date: host.querySelector("[data-pdate]")?.value || "" };
       host.querySelectorAll("[data-slot]").forEach((i) => { o[i.dataset.slot] = i.value; });
       o.leader = leaderVal();
+      o.note = host.querySelector("[data-pnote]")?.value || "";
       return o;
     };
     //  고칠 날짜에 찬양이 몇 번까지 있었는지에 맞춰 칸 수를 정합니다
@@ -549,7 +556,7 @@ export function mount(root) {
             sv.disabled = true;
             try {
               if (editDate && editDate !== date) await api.savePlays(editDate, []);   // 날짜를 바꿨으면 예전 날짜 기록은 옮김
-              await api.savePlays(date, rows, leaderVal() || null);
+              await api.savePlays(date, rows, { leader: leaderVal() || null, note: host.querySelector("[data-pnote]").value.trim() || null });
               await reloadPlays();
               const miss = rows.filter((r) => !r.song_id).length;
               toast(`${fmtDate(date, true, true)} 기록을 저장했습니다.` + (miss ? ` (찬양 모음에 없는 곡 ${miss}개는 제목만 남깁니다)` : ""));
