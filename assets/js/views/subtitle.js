@@ -25,6 +25,7 @@ const blank = () => ({
   song1: "", song2: "", song3: "", closing: "",
   song1Title: "", song2Title: "", song3Title: "", closingTitle: "",
   prayerName: "", prayerRole: ROLES[0],
+  leader: "",               // 찬양 인도자 (지난 송리스트에 남깁니다)
   ads: "", sermonTitle: "", sermonPassage: "",
   omit: [],                 // 체크를 끈 구역 (빼고 내려받습니다) — 띄어쓰기를 뺀 이름
   order: [],                // 구역 순서를 바꿨을 때의 순서 (비어 있으면 틀 파일 순서)
@@ -304,6 +305,11 @@ export function html() {
     <section class="card card-pad">
       <div class="sub-h-row">
         <h2 class="sub-h">찬양</h2>
+        <label class="sub-leader">인도자
+          <input type="text" data-k="leader" list="subLeaders" placeholder="이름 간사" value="${esc(f.leader || "")}" autocomplete="off">
+        </label>
+        <datalist id="subLeaders">${leaderNames().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+        <span class="sub-gap"></span>
         <label class="sub-per">한 장에
           <select id="sub-per" data-k="perSlide">
             ${[1, 2, 3, 4].map((n) => `<option value="${n}"${+f.perSlide === n ? " selected" : ""}>${n}줄</option>`).join("")}
@@ -787,6 +793,12 @@ export function mount(root, rerender = () => {}) {
         notes.push({ text: `예배를 위한 기도: ${fixed} ${cue.prayer.role}`.trim()
           + (fixed !== cue.prayer.name ? ` (큐시트에서 «${cue.prayer.name}» 로 읽힌 것을 교적부 이름으로 고쳤습니다)` : "") });
       } else notes.push({ bad: true, text: "예배를 위한 기도: 이름을 찾지 못했습니다." });
+      if (cue.leader) {
+        //  찬양 인도자 — 경배와 찬양 위 «기도» 줄의 이름. 교적부에 있으면 그 직분으로 부릅니다 (교사 → 선생님)
+        const who = leaderLabel(cue.leader.name, cue.leader.role);
+        put("leader", who);
+        notes.push({ text: `찬양 인도자: ${who}` });
+      } else { put("leader", ""); notes.push({ bad: true, text: "찬양 인도자: 경배와 찬양 위 «기도» 줄에서 이름을 찾지 못했습니다." }); }
       put("sermonTitle", cue.sermon); put("sermonPassage", cue.passage);
       notes.push(cue.sermon || cue.passage
         ? { text: `설교: ${cue.sermon || "(제목 없음)"} · ${cue.passage || "(본문 없음)"}` }
@@ -1218,6 +1230,22 @@ export function openLibrary({ reload, onSaved = () => {}, put = putIntoWeek, sta
  * 글자를 자모(ㅊ·ㅣ·ㅇ·ㅝ·ㄴ)로 나눠 몇 개가 다른지 셉니다 — «최시워»와 «최시원»은 받침 ㄴ 하나 차이(1),
  * «최시우»는 ㅝ·ㅜ 차이(1)지만 «최시웅»은 2. 가장 가까운 이름이 딱 하나일 때만 바꿉니다.
  */
+/** 인도자로 고를 이름 — 간사 먼저, 다음 선생님, 그 밖의 분들 («이름 간사» 꼴) */
+const LEAD_CALL = { 교사: "선생님", 사모: "사모님", 담임목사: "목사님" };
+const leadRank = (r) => (r === "간사" ? 0 : r === "교사" ? 1 : 2);
+function leaderNames() {
+  return [...new Set([...(state.teachers || [])].filter((t) => t?.name)
+    .sort((a, b) => leadRank(a.role) - leadRank(b.role) || a.name.localeCompare(b.name, "ko"))
+    .map((t) => `${t.name}${t.role ? " " + (LEAD_CALL[t.role] || t.role) : ""}`))];
+}
+/** 큐시트에서 읽은 «이름 (직분)» → «정희주 간사». 교적부에 있는 분이면 교적부 직분으로 */
+function leaderLabel(name, role) {
+  const fixed = nearName(name);
+  const t = (state.teachers || []).find((x) => String(x.name || "").replace(/\s+/g, "") === fixed);
+  const call = t?.role ? (LEAD_CALL[t.role] || t.role) : role || "";
+  return `${fixed}${call ? " " + call : ""}`;
+}
+
 function nearName(name) {
   name = String(name || "").replace(/\s+/g, "");
   const all = [...new Set([...state.teachers, ...state.students].map((p) => String(p?.name || "").replace(/\s+/g, "")).filter(Boolean))];
@@ -1299,7 +1327,9 @@ async function recordPlays(f) {
       const title = String(f[key + "Title"]).trim();
       return { slot: label, title, song_id: (!songsLocal && songByTitle(title)?.id) || null };
     });
-  try { await api.savePlays(f.date, rows); }
+  //  인도자를 비워 두면 지난 송리스트에 따로 적어 둔 인도자를 그대로 둡니다
+  const leader = String(f.leader || "").trim();
+  try { await api.savePlays(f.date, rows, leader ? { leader } : undefined); }
   catch (err) { console.warn("부른 기록을 남기지 못했습니다:", err.message); }
 }
 

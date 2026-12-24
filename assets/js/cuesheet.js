@@ -52,6 +52,10 @@ export function parseCueSheet(lines) {
   const praise = row((t) => t.includes("경배"));
   //  맨 위 «기도» 줄 (찬양은 이 줄과 «예배를 위한 기도» 줄 사이에 있습니다)
   const opening = prayer && [...lines].reverse().find((l) => cy(l) < prayer.line.y0 - H && l.cells.some((c) => squash(c) === "기도"));
+  //  찬양 인도자 — «경배와 찬양» 바로 위 «기도» 줄의 이름 (예: «정희주 간사»)
+  const leadY = praise ? cy(praise.line) : prayer ? prayer.line.y0 : null;
+  const leadLine = leadY != null && [...lines].reverse().find((l) => cy(l) < leadY - H * 0.5 && l.cells.some((c) => squash(c) === "기도"));
+  const leadText = leadLine ? (leadLine.cells[leadLine.cells.findIndex((c) => squash(c) === "기도") + 1] || "").trim() : "";
   const top = (praise ? cy(praise.line) : prayer ? cy(prayer.line) : 0) - H * 6;
   const bless = row((t) => t === "축복", prayer ? cy(prayer.line) : top);
   const passage = row((t) => t.includes("봉독"), top);
@@ -118,13 +122,14 @@ export function parseCueSheet(lines) {
   }
 
   return {
-    date, songs, prayer: who,
+    date, songs, prayer: who, leader: whoOf(leadText),
     passage: passage?.text || "", sermon: sermon?.text || "", closing: closing?.text || "",
     adsBox, adsLines,
     // 다시 읽을 자리 (세로 범위) — 가로 범위는 광고 칸에서 가져옵니다
     at: {
       songs: songsY,
       prayer: prayer && { top: prayer.line.y0, bottom: prayer.line.y1 },
+      leader: leadLine ? { top: leadLine.y0, bottom: leadLine.y1 } : null,
       passage: passage && { top: passage.line.y0, bottom: passage.line.y1 },
       sermon: sermon && { top: sermon.line.y0, bottom: sermon.line.y1 },
       closing: closing && { top: closing.line.y0, bottom: closing.line.y1 },
@@ -300,6 +305,8 @@ export async function readCueSheet(image, onStep = () => {}, Tesseract = null) {
       const one = async (y) => ((await read(y && { ...pad(y), left: left + Math.round(H * 1.1) }, "7"))[0] || "").replace(/^[|ㅣ\s]+/, "");
       const who = whoOf(await one(cue.at.prayer));
       if (who) cue.prayer = who;
+      const lead = whoOf(await one(cue.at.leader));
+      if (lead) cue.leader = lead;
       cue.passage = (await one(cue.at.passage)) || cue.passage;
       cue.sermon = (await one(cue.at.sermon)) || cue.sermon;
       cue.closing = (await one(cue.at.closing)) || cue.closing;

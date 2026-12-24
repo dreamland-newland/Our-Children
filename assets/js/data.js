@@ -478,10 +478,12 @@ const supabaseAdapter = {
   /** 그날 기록을 새로 씁니다 (같은 날짜로 다시 만들면 덮어씀).
    *  meta({ leader, note }) 를 주지 않으면(자막 PPT 를 만들 때) 그날 적어 둔 인도자 · 설명을 그대로 둡니다. */
   async savePlays(date, rows, meta) {
-    if (meta === undefined) {
+    meta = { ...(meta || {}) };
+    if (meta.leader === undefined || meta.note === undefined) {     // 주지 않은 것은 그날 적어 둔 것을 그대로
       const old = await sb.from("song_plays").select("*").eq("worship_date", date).limit(50);
       const l = old.data || [];
-      meta = { leader: l.find((x) => x.leader)?.leader, note: l.find((x) => x.note)?.note };
+      if (meta.leader === undefined) meta.leader = l.find((x) => x.leader)?.leader;
+      if (meta.note === undefined) meta.note = l.find((x) => x.note)?.note;
     }
     const del = await sb.from("song_plays").delete().eq("worship_date", date);
     if (del.error) throw new Error(/song_plays/i.test(del.error.message) ? SQL15 : translate(del.error.message));
@@ -1094,10 +1096,10 @@ const demoAdapter = {
     return [...(demo.plays || [])].sort((a, b) => String(b.worship_date).localeCompare(String(a.worship_date)));
   },
   async savePlays(date, rows, meta) {
-    if (meta === undefined) {
-      const l = (demo.plays || []).filter((x) => x.worship_date === date);
-      meta = { leader: l.find((x) => x.leader)?.leader, note: l.find((x) => x.note)?.note };
-    }
+    meta = { ...(meta || {}) };
+    const l = (demo.plays || []).filter((x) => x.worship_date === date);
+    if (meta.leader === undefined) meta.leader = l.find((x) => x.leader)?.leader;
+    if (meta.note === undefined) meta.note = l.find((x) => x.note)?.note;
     const extra = {};
     if (meta?.leader) extra.leader = meta.leader;
     if (meta?.note) extra.note = meta.note;
