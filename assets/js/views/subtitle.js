@@ -144,7 +144,7 @@ function fieldOfSection(name, f) {
 }
 
 //  찬양은 보통 세 곡이지만 더 부르는 주도 있어서, 곡 수(songCount)만큼 칸을 그립니다.
-const MIN_SONGS = 3, MAX_SONGS = 9;
+const MIN_SONGS = 3, MAX_SONGS = 20;
 const songCount = () => Math.min(MAX_SONGS, Math.max(MIN_SONGS, +loadForm().songCount || MIN_SONGS));
 const praiseKeys = () => Array.from({ length: songCount() }, (_, i) => `song${i + 1}`);
 /** [칸 이름, 보여 줄 이름] — 찬양 1…N, 그리고 결단 찬양 */
@@ -318,6 +318,7 @@ export function html() {
       </div>
       <div class="sub-songbar">
         <span class="sub-songstat" id="subSongStat"></span>
+        <button class="btn btn-sm" type="button" id="subBulk" title="수련회처럼 곡이 많을 때 — 제목만 한 창에서 적으면 가사가 한꺼번에 채워집니다">📝 찬양 한번에 넣기</button>
         <button class="btn btn-sm" type="button" id="subLib" title="저장된 찬양을 목록으로 보고 가사를 고칩니다">📖 찬양 모음 보기</button>
         <button class="btn btn-sm" type="button" id="subSongUp" hidden></button>
         <button class="btn btn-sm" type="button" id="subSongImport" title="제목.txt 파일들 또는 내보낸 zip 을 가져옵니다">가져오기</button>
@@ -665,6 +666,94 @@ export function mount(root, rerender = () => {}) {
     Object.assign(f, blank(), keep);
     saveForm();
     rerender();
+  });
+
+  // ── 찬양 한번에 넣기 — 제목만 줄줄이 적으면 찬양 모음에서 가사를 찾아 한꺼번에 채웁니다 (최대 20곡) ──
+  root.querySelector("#subBulk").addEventListener("click", () => {
+    let titles = praiseKeys().map((k) => String(f[k + "Title"] || ""));
+    let closing = String(f.closingTitle || "");
+    let host = null;
+    const grab = () => {
+      titles = [...host.querySelectorAll("[data-bslot]")].map((i) => i.value);
+      closing = host.querySelector("[data-bclose]").value;
+    };
+    const paint = (focus) => {
+      host.innerHTML = `
+        <div class="sg-pform">
+          <p class="hint" style="margin:0">곡 제목을 적으면 찬양 모음에서 가사를 찾아 넣습니다.
+            곡 목록(한 줄에 한 곡)을 복사해 아무 칸에나 붙여 넣으면 그 칸부터 한 줄씩 나눠 들어갑니다. 최대 ${MAX_SONGS}곡.</p>
+          ${titles.map((t, i) => `<label>찬양 ${i + 1} <input type="text" list="subSongs" data-bslot="${i}" value="${esc(t)}" placeholder="곡 제목 (비워 두면 없음)" autocomplete="off"></label>`).join("")}
+          <button class="btn btn-sm sg-padd" type="button" data-badd${titles.length >= MAX_SONGS ? " disabled" : ""}>＋ 찬양 추가 (찬양 ${titles.length + 1})</button>
+          <label>결단 찬양 <input type="text" list="subSongs" data-bclose value="${esc(closing)}" placeholder="곡 제목 (비워 두면 없음)" autocomplete="off"></label>
+          <div class="sg-pfoot">
+            <span class="hint" data-bcount></span>
+            <span class="lib-gap"></span>
+            <button class="btn btn-sm" type="button" data-bcancel>취소</button>
+            <button class="btn btn-sm btn-primary" type="button" data-bok>넣기</button>
+          </div>
+        </div>`;
+      count();
+      if (focus != null) host.querySelector(`[data-bslot="${focus}"]`)?.focus();
+    };
+    const count = () => {
+      const n = [...host.querySelectorAll("[data-bslot]")].filter((i) => i.value.trim()).length;
+      host.querySelector("[data-bcount]").textContent = `찬양 ${n}곡`;
+    };
+    const close = modal({
+      title: "찬양 한번에 넣기", xOnly: true, body: '<div data-bulk></div>',
+      async onMount(el) {
+        host = el.querySelector("[data-bulk]");
+        if (!songs.length) { try { songs = await store.list(); } catch { /* 모음 없이도 제목은 넣습니다 */ } }
+        paint(0);
+        el.addEventListener("input", count);
+        //  여러 줄을 붙여 넣으면 그 칸부터 한 줄씩 — «1. 제목», «- 제목» 의 번호·줄표는 뗍니다. «결단: 제목» 줄은 결단 찬양으로
+        el.addEventListener("paste", (e) => {
+          const at = e.target.closest?.("[data-bslot]");
+          const text = e.clipboardData?.getData("text") || "";
+          if (!at || !/\n/.test(text.trim())) return;
+          e.preventDefault();
+          grab();
+          let i = +at.dataset.bslot;
+          for (let line of text.split(/\r?\n/)) {
+            line = line.trim().replace(/^(?:\d{1,2}\s*[.)]|[-·•*]|찬양\s*\d{1,2}\s*[.:)]?)\s*/, "").trim();
+            if (!line) continue;
+            const c = /^결단\s*(?:찬양)?\s*[:.)]?\s*(.+)$/.exec(line);
+            if (c) { closing = c[1].trim(); continue; }
+            if (i >= MAX_SONGS) break;
+            titles[i++] = line;
+          }
+          titles = Array.from({ length: Math.max(titles.length, MIN_SONGS) }, (_, k) => titles[k] || "");
+          paint(Math.min(i, titles.length - 1));
+        });
+        el.addEventListener("click", (e) => {
+          if (e.target.closest("[data-badd]")) { grab(); if (titles.length < MAX_SONGS) titles.push(""); paint(titles.length - 1); return; }
+          if (e.target.closest("[data-bcancel]")) { close(); return; }
+          if (!e.target.closest("[data-bok]")) return;
+          grab();
+          const list = titles.map((t) => t.trim()).filter(Boolean);   // 빈 칸은 빼고 앞으로 당깁니다
+          const old = Object.fromEntries(songList().map(([k]) => [k, { title: f[k + "Title"], lyrics: f[k] }]));
+          const missing = [];
+          const fill = (key, title) => {
+            if (!title) { f[key] = ""; f[key + "Title"] = ""; return; }
+            //  제목이 그대로인 곡은 손본 가사를 지키려고 그대로 둡니다
+            const same = Object.values(old).find((o) => o.title && o.title.trim() === title && String(o.lyrics || "").trim());
+            if (same) { f[key + "Title"] = same.title; f[key] = same.lyrics; return; }
+            const m = findMedley(title, songs);
+            f[key + "Title"] = m.single ? m.single.title : m.title;
+            f[key] = m.lyrics;
+            missing.push(...m.missing);
+          };
+          for (const k of praiseKeys()) { f[k] = ""; f[k + "Title"] = ""; }
+          setSongCount(list.length);
+          praiseKeys().forEach((k, i) => fill(k, list[i] || ""));
+          fill("closing", closing.trim());
+          saveForm(); close(); rerender();
+          toast(`찬양 ${list.length}곡${closing.trim() ? " · 결단 찬양" : ""}을 넣었습니다.`
+            + (missing.length ? ` 찬양 모음에 없는 곡 ${missing.length}개(${missing.slice(0, 3).join(", ")}${missing.length > 3 ? " …" : ""})는 가사를 직접 넣어 주세요.` : ""),
+            missing.length ? "err" : "");
+        });
+      },
+    });
   });
 
   // ── 찬양 곡 수 늘리기 · 줄이기 ──

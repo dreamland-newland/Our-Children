@@ -72,7 +72,7 @@ export function parseCueSheet(lines) {
     for (const l of lines) {
       if (cy(l) < y0 || cy(l) > y1) continue;
       for (const c of l.cells) {
-        const m = /^([1-9])\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(c.trim());
+        const m = /^([1-9]\d?)\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(c.trim());
         if (m) songs[+m[1] - 1] = m[2].trim();
       }
     }
@@ -148,7 +148,7 @@ function whoOf(text) {
 function songsOf(textLines) {
   const out = [];
   for (const raw of textLines) {
-    const m = /^\D{0,3}?([1-9])\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(raw.trim());
+    const m = /^\D{0,3}?([1-9]\d?)\s*[.,)]\s*(?=[가-힣A-Za-z])(.+)$/.exec(raw.trim());
     if (m) out[+m[1] - 1] = m[2].trim();
   }
   return out;
